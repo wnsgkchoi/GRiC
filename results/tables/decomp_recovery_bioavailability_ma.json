@@ -1,0 +1,78 @@
+{
+  "dataset": "bioavailability_ma",
+  "N": 640,
+  "oracle": 0.8453,
+  "base": {
+    "shared": 0.6109,
+    "man_only": 0.0875,
+    "gnn_only": 0.1469
+  },
+  "panel_a": {
+    "gnn_only": {
+      "sh": 0.6109,
+      "man": 0.0,
+      "gnn": 0.1469,
+      "total": 0.7578
+    },
+    "manual_only": {
+      "sh": 0.6109,
+      "man": 0.0875,
+      "gnn": 0.0,
+      "total": 0.6984
+    },
+    "concat_tuned": {
+      "sh": 0.6062,
+      "man": 0.0844,
+      "gnn": 0.0141,
+      "total": 0.7047
+    },
+    "weighted_ensemble": {
+      "sh": 0.6109,
+      "man": 0.0547,
+      "gnn": 0.0547,
+      "total": 0.7203
+    },
+    "stacking_tuned": {
+      "sh": 0.6109,
+      "man": 0.0844,
+      "gnn": 0.0125,
+      "total": 0.7078
+    },
+    "recap": {
+      "sh": 0.6109,
+      "man": 0.0391,
+      "gnn": 0.0875,
+      "total": 0.7375
+    }
+  },
+  "panel_b": {
+    "gnn_only": {
+      "x": 1.0,
+      "y": 0.0
+    },
+    "manual_only": {
+      "x": 0.0,
+      "y": 1.0
+    },
+    "concat_tuned": {
+      "x": 0.0957,
+      "y": 0.9643
+    },
+    "weighted_ensemble": {
+      "x": 0.3723,
+      "y": 0.625
+    },
+    "stacking_tuned": {
+      "x": 0.0851,
+      "y": 0.9643
+    },
+    "recap": {
+      "x": 0.5957,
+      "y": 0.4464
+    }
+  },
+  "cells": {
+    "gnn": 94,
+    "man": 56
+  }
+}

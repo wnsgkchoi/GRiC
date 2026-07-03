@@ -1,0 +1,78 @@
+{
+  "dataset": "pgp_broccatelli",
+  "N": 1225,
+  "oracle": 0.9004,
+  "base": {
+    "shared": 0.6522,
+    "man_only": 0.2082,
+    "gnn_only": 0.04
+  },
+  "panel_a": {
+    "gnn_only": {
+      "sh": 0.6522,
+      "man": 0.0,
+      "gnn": 0.04,
+      "total": 0.6922
+    },
+    "manual_only": {
+      "sh": 0.6522,
+      "man": 0.2082,
+      "gnn": 0.0,
+      "total": 0.8604
+    },
+    "concat_tuned": {
+      "sh": 0.6482,
+      "man": 0.2,
+      "gnn": 0.0016,
+      "total": 0.8498
+    },
+    "weighted_ensemble": {
+      "sh": 0.6522,
+      "man": 0.2016,
+      "gnn": 0.0065,
+      "total": 0.8604
+    },
+    "stacking_tuned": {
+      "sh": 0.6522,
+      "man": 0.2082,
+      "gnn": 0.0,
+      "total": 0.8604
+    },
+    "recap": {
+      "sh": 0.6506,
+      "man": 0.1927,
+      "gnn": 0.0098,
+      "total": 0.8531
+    }
+  },
+  "panel_b": {
+    "gnn_only": {
+      "x": 1.0,
+      "y": 0.0
+    },
+    "manual_only": {
+      "x": 0.0,
+      "y": 1.0
+    },
+    "concat_tuned": {
+      "x": 0.0408,
+      "y": 0.9608
+    },
+    "weighted_ensemble": {
+      "x": 0.1633,
+      "y": 0.9686
+    },
+    "stacking_tuned": {
+      "x": 0.0,
+      "y": 1.0
+    },
+    "recap": {
+      "x": 0.2449,
+      "y": 0.9255
+    }
+  },
+  "cells": {
+    "gnn": 49,
+    "man": 255
+  }
+}

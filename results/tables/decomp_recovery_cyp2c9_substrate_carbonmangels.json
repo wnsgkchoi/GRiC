@@ -1,0 +1,78 @@
+{
+  "dataset": "cyp2c9_substrate_carbonmangels",
+  "N": 675,
+  "oracle": 0.757,
+  "base": {
+    "shared": 0.6874,
+    "man_only": 0.0385,
+    "gnn_only": 0.0311
+  },
+  "panel_a": {
+    "gnn_only": {
+      "sh": 0.6874,
+      "man": 0.0,
+      "gnn": 0.0311,
+      "total": 0.7185
+    },
+    "manual_only": {
+      "sh": 0.6874,
+      "man": 0.0385,
+      "gnn": 0.0,
+      "total": 0.7259
+    },
+    "concat_tuned": {
+      "sh": 0.6815,
+      "man": 0.037,
+      "gnn": 0.0,
+      "total": 0.7185
+    },
+    "weighted_ensemble": {
+      "sh": 0.6874,
+      "man": 0.0148,
+      "gnn": 0.0237,
+      "total": 0.7259
+    },
+    "stacking_tuned": {
+      "sh": 0.6874,
+      "man": 0.0385,
+      "gnn": 0.0,
+      "total": 0.7259
+    },
+    "recap": {
+      "sh": 0.6859,
+      "man": 0.0163,
+      "gnn": 0.0311,
+      "total": 0.7333
+    }
+  },
+  "panel_b": {
+    "gnn_only": {
+      "x": 1.0,
+      "y": 0.0
+    },
+    "manual_only": {
+      "x": 0.0,
+      "y": 1.0
+    },
+    "concat_tuned": {
+      "x": 0.0,
+      "y": 0.9615
+    },
+    "weighted_ensemble": {
+      "x": 0.7619,
+      "y": 0.3846
+    },
+    "stacking_tuned": {
+      "x": 0.0,
+      "y": 1.0
+    },
+    "recap": {
+      "x": 1.0,
+      "y": 0.4231
+    }
+  },
+  "cells": {
+    "gnn": 21,
+    "man": 26
+  }
+}

@@ -1,0 +1,78 @@
+{
+  "dataset": "cyp2d6_veith",
+  "N": 13130,
+  "oracle": 0.9156,
+  "base": {
+    "shared": 0.8083,
+    "man_only": 0.0801,
+    "gnn_only": 0.0272
+  },
+  "panel_a": {
+    "gnn_only": {
+      "sh": 0.8083,
+      "man": 0.0,
+      "gnn": 0.0272,
+      "total": 0.8355
+    },
+    "manual_only": {
+      "sh": 0.8083,
+      "man": 0.0801,
+      "gnn": 0.0,
+      "total": 0.8884
+    },
+    "concat_tuned": {
+      "sh": 0.8062,
+      "man": 0.0781,
+      "gnn": 0.0026,
+      "total": 0.887
+    },
+    "weighted_ensemble": {
+      "sh": 0.8083,
+      "man": 0.0745,
+      "gnn": 0.0031,
+      "total": 0.8859
+    },
+    "stacking_tuned": {
+      "sh": 0.8083,
+      "man": 0.0801,
+      "gnn": 0.0,
+      "total": 0.8884
+    },
+    "recap": {
+      "sh": 0.7999,
+      "man": 0.0692,
+      "gnn": 0.0075,
+      "total": 0.8766
+    }
+  },
+  "panel_b": {
+    "gnn_only": {
+      "x": 1.0,
+      "y": 0.0
+    },
+    "manual_only": {
+      "x": 0.0,
+      "y": 1.0
+    },
+    "concat_tuned": {
+      "x": 0.0952,
+      "y": 0.9753
+    },
+    "weighted_ensemble": {
+      "x": 0.1148,
+      "y": 0.9297
+    },
+    "stacking_tuned": {
+      "x": 0.0,
+      "y": 1.0
+    },
+    "recap": {
+      "x": 0.2745,
+      "y": 0.8641
+    }
+  },
+  "cells": {
+    "gnn": 357,
+    "man": 1052
+  }
+}

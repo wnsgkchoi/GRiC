@@ -1,0 +1,78 @@
+{
+  "dataset": "hia_hou",
+  "N": 585,
+  "oracle": 0.9521,
+  "base": {
+    "shared": 0.7692,
+    "man_only": 0.1829,
+    "gnn_only": 0.0
+  },
+  "panel_a": {
+    "gnn_only": {
+      "sh": 0.7692,
+      "man": 0.0,
+      "gnn": 0.0,
+      "total": 0.7692
+    },
+    "manual_only": {
+      "sh": 0.7692,
+      "man": 0.1829,
+      "gnn": 0.0,
+      "total": 0.9521
+    },
+    "concat_tuned": {
+      "sh": 0.7692,
+      "man": 0.1829,
+      "gnn": 0.0,
+      "total": 0.9521
+    },
+    "weighted_ensemble": {
+      "sh": 0.7692,
+      "man": 0.1829,
+      "gnn": 0.0,
+      "total": 0.9521
+    },
+    "stacking_tuned": {
+      "sh": 0.7692,
+      "man": 0.1829,
+      "gnn": 0.0,
+      "total": 0.9521
+    },
+    "recap": {
+      "sh": 0.7692,
+      "man": 0.1607,
+      "gnn": 0.0,
+      "total": 0.9299
+    }
+  },
+  "panel_b": {
+    "gnn_only": {
+      "x": null,
+      "y": 0.0
+    },
+    "manual_only": {
+      "x": null,
+      "y": 1.0
+    },
+    "concat_tuned": {
+      "x": null,
+      "y": 1.0
+    },
+    "weighted_ensemble": {
+      "x": null,
+      "y": 1.0
+    },
+    "stacking_tuned": {
+      "x": null,
+      "y": 1.0
+    },
+    "recap": {
+      "x": null,
+      "y": 0.8785
+    }
+  },
+  "cells": {
+    "gnn": 0,
+    "man": 107
+  }
+}
