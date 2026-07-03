@@ -1,13 +1,12 @@
 # GRiC — Graph-neural-network Ridge Correction
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.20740271.svg)](https://doi.org/10.5281/zenodo.20740271)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21169165.svg)](https://doi.org/10.5281/zenodo.21169165)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 > **Naming.** The method is published as **GRiC** (Graph-neural-network Ridge Correction of
-> out-of-fold residuals on molecular descriptors). This repository, its Zenodo DOI, the `recap`
-> Python package under `src/`, and the `recap` / `recap_valtuned` variant labels in the result tables
-> keep the project's original codename, fixed once the DOI was minted. Read `recap` as GRiC
-> throughout the code.
+> out-of-fold residuals on molecular descriptors), and the GitHub repository is named **GRiC**.
+> The Python package under `src/` and the `recap` / `recap_valtuned` variant labels in the result
+> tables retain the project's original internal codename. Read `recap` as GRiC throughout the code.
 
 GRiC is a leakage-controlled additive residual correction for ADMET molecular property
 prediction. A graph neural network — a deliberately weak, fixed GCN — is trained once, and a
@@ -136,9 +135,8 @@ are regenerable from the code above.
 
 ## Citation
 
-This repository is archived on Zenodo: [10.5281/zenodo.20740271](https://doi.org/10.5281/zenodo.20740271)
-(concept DOI — always resolves to the latest version). If you use this code, please cite the
-accompanying paper (citation to be added on publication).
+This repository is archived on Zenodo: [10.5281/zenodo.21169165](https://doi.org/10.5281/zenodo.21169165).
+If you use this code, please cite the accompanying paper (citation to be added on publication).
 
 ## License
 
