@@ -6,7 +6,7 @@ Per (dataset, seed, block) it scores, on a fixed GCN embedding + manual block:
   reference : gnn_only, manual_only
   main      : concat_tuned (the fair linear fusion), recap (fixed lambda=3000),
               recap_valtuned (per-endpoint validation-tuned lambda,beta)
-              [fusion-style reconstructions — Add-GNN/FH-GNN/MLFGNN/KROVEX — lives in fusion.py]
+              [fusion-style reconstructions — Add-GNN/FH-GNN/MLFGNN — live in fusion.py]
   tier2     : avg (0.5), weighted_ensemble (validation-alpha), stacking_tuned
               [learned-gate ensemble lives in fusion.py, it needs a torch gate]
   ablation  : concat_fixed/reg, stacking_fixed/reg, mlp_concat, self_h,

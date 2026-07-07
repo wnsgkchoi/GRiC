@@ -52,7 +52,7 @@ def test_tier_mapping_keeps_unfix_out_of_main():
 def test_fusion_tier_mapping():
     from recap.experiments.fusion import APPROXIMATE, IMPLEMENTED, OPERATORS, TIER
 
-    for m in ("fh_gnn", "add_gnn", "mlfgnn", "krovex"):
+    for m in ("fh_gnn", "add_gnn", "mlfgnn"):
         assert TIER[m] == "main"
     assert TIER["gated_ensemble"] == "tier2"
     assert set(IMPLEMENTED) == set(OPERATORS)  # every listed method is runnable

@@ -1,14 +1,14 @@
-# GRiC — Graph-neural-network Ridge Correction
+# GRiC — Graph neural network residual correction
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21169165.svg)](https://doi.org/10.5281/zenodo.21169165)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-> **Naming.** The method is published as **GRiC** (Graph-neural-network Ridge Correction of
-> out-of-fold residuals on molecular descriptors), and the GitHub repository is named **GRiC**.
+> **Naming.** The method is published as **GRiC** (Graph neural network residual correction),
+> and the GitHub repository is named **GRiC**.
 > The Python package under `src/` and the `recap` / `recap_valtuned` variant labels in the result
 > tables retain the project's original internal codename. Read `recap` as GRiC throughout the code.
 
-GRiC is a leakage-controlled additive residual correction for ADMET molecular property
+GRiC is a leakage-controlled graph neural network residual correction for ADMET molecular property
 prediction. A graph neural network — a deliberately weak, fixed GCN — is trained once, and a
 ridge model fit to its out-of-fold residual supplies a manual-feature correction:
 
@@ -42,8 +42,9 @@ src/recap/
                 cotrain (as-published end-to-end fusion), robustness (backbone sweep),
                 valtuned (per-endpoint lambda/beta), primary (ablations)
   util/         progress / ETA reporting for sharded runs
-scripts/        run_* (compute) | consolidate (-> tables) | analyze_* (summaries)
-                | build_* (paper tables/figures) | status
+scripts/        run_* (compute experiments) | consolidate.py (raw shards -> results/tables/)
+                | build_gnn_cache.py (deterministic GNN + backbone caches)
+scripts/paper/  build_* (render the paper's tables and figures into paper/)
 results/tables/ committed, paper-ready CSVs (raw per-shard dirs are gitignored)
 ```
 
@@ -73,8 +74,8 @@ noted there. The package is importable from `src/` (see `pyproject.toml`).
 
 ## Reproduction
 
-Each `run_*` script is shardable and resumable (existing shards are skipped); check progress at
-any time with `scripts/status.py`.
+Each `run_*` script is shardable and resumable: existing shards are skipped, so a long run can be
+interrupted and continued without recomputation.
 
 ```bash
 # 1) Deterministic GNN caches: train-only (for epoch selection) + train+valid (TDC refit),
@@ -93,7 +94,7 @@ python scripts/run_robustness.py      --datasets all --seeds 0:5     # backbone 
 python scripts/run_ablations.py       --datasets all --seeds 1:6     # design-choice ablations
 
 # 2b) Mechanism / interpretation analyses (write straight to results/tables/, no consolidate step)
-python scripts/run_mechanism.py       --datasets all --seeds 1:6     # residual-target controls + rescue/retain -> mechanism_controls.csv, instancewise_decomp.csv
+python scripts/run_mechanism.py       --datasets all --seeds 1:6     # residual-target controls + instance-wise decomposition -> mechanism_controls.csv, instancewise_decomp.csv
 python scripts/run_learncurve.py                                    # controlled subsampling learning curve (CPU) -> learncurve.csv
 python scripts/run_selection_cost.py                                # selected-strength instability + effective df (CPU) -> selection_cost.csv
 
@@ -101,31 +102,37 @@ python scripts/run_selection_cost.py                                # selected-s
 python scripts/consolidate.py trainval fusion_tv cotrain_dmpnn cotrain_gat cotrain_gin robustness
 
 # 4) Render the paper tables and figures into paper/ (local; gitignored).
-#    Artifact files are named after their position in the paper: table{N}_*.tex, fig{N}_*.tex.
-python scripts/build_architecture_figure.py  # Figure 1 (architecture)
-python scripts/build_determinism_figure.py   # Figure 2 (run-to-run determinism: seed std by method)
-python scripts/build_results_tables.py       # Table 2 (merged results: classification + regression, one table)
-python scripts/build_regime_figure.py        # Figure 3 (training-size regime, spread-standardized advantage)
-python scripts/build_smalldata_figure.py     # Figure 4 (small-data: learning curve + selection cost)
-python scripts/build_mechanism_figure.py     # Figure 5 (instance-wise correction)
-python scripts/build_decomp_figure.py        # Figure 6 (rescue/retain decomposition)
-python scripts/build_backbone_table.py       # Table 3 (backbone)
-python scripts/build_hpo_figure.py           # Figure 7 (lambda insensitivity)
-python scripts/build_ablation_table.py       # Table 4 (ablations)
-python scripts/build_leaderboard_table.py    # Table 5 (leaderboard)
+#    Paper builders live in scripts/paper/ and are named after each artifact's position in the paper.
+python scripts/paper/build_architecture_figure.py   # Figure 1 (architecture)
+python scripts/paper/build_regime_figure.py         # Figure 2 (training-size regime, spread-standardized advantage)
+python scripts/paper/build_smalldata_figure.py      # Figure 3 (small-data: learning curve + selection cost)
+python scripts/paper/build_decomp_figure.py         # Figure 4 (GNN-favorable-case recovery on DILI)
+python scripts/paper/build_mechanism_figure.py      # Figure 5 (instance-wise correction magnitude vs GNN error)
+python scripts/paper/build_hpo_figure.py            # Figure 6 (ridge-penalty insensitivity)
+python scripts/paper/build_results_tables.py        # Table 2 (merged results: classification + regression)
+python scripts/paper/build_addon_table.py           # Table 3 (post-hoc add-on to a tuned D-MPNN)
+python scripts/paper/build_backbone_table.py        # Table 4 (correction across frozen backbones)
+python scripts/paper/build_ablation_table.py        # Table 5 (design ablations: corrector family + correction space)
+python scripts/paper/build_leaderboard_table.py     # Table 6 (TDC leaderboard comparison)
+#    Table 1 (feature families) is static: paper/table1_features.tex.
 
-# 5) Supplementary analyses and tables (S-numbered by order in the supplement)
-python scripts/run_k_sensitivity.py          # K in {3,5,10} + test-time K-ensemble -> k_sensitivity.csv (GPU)
-python scripts/run_corrector_probe.py        # ridge vs untuned kernel-ridge corrector -> corrector_probe.csv (CPU)
-python scripts/build_reliability_figure.py   # Figure S1 (reliability diagrams)
-python scripts/build_ksensitivity_table.py   # Table S5 (cross-fitting K sensitivity)
-python scripts/build_corrector_table.py      # Table S6 (linear vs kernel-ridge corrector)
-python scripts/build_mechanism_controls_table.py  # Table S7 (residual-target controls)
-python scripts/build_supplementary.py        # Tables S1-S4 + assembles supplement.tex
+# 5) Supplementary compute, then S-numbered figures/tables and assembly of supplement.tex
+python scripts/run_k_sensitivity.py                     # K in {3,5,10} + test-time K-ensemble -> k_sensitivity.csv (GPU)
+python scripts/run_corrector_probe.py                   # ridge vs untuned kernel-ridge corrector -> corrector_probe.csv (CPU)
+python scripts/paper/build_reliability_figure.py        # Figure S1 (reliability diagrams)
+python scripts/paper/build_epoch_sweep_figure.py        # Figures S2-S3 (GNN training-budget sweep)
+python scripts/paper/build_decomp_supp_figure.py        # Figure S4 (recovery on the remaining endpoints)
+python scripts/paper/build_vdss_lambda_figure.py        # Figure S5 (target heavy-tailedness vs optimal penalty)
+python scripts/paper/build_interpret_figure.py          # Figure S6 (largest corrector weights)
+python scripts/paper/build_ksensitivity_table.py        # Table S1 (cross-fitting K sensitivity)
+python scripts/paper/build_corrector_table.py           # Table S2 (linear ridge vs kernel-ridge corrector)
+python scripts/paper/build_mechanism_controls_table.py  # Table S3 (residual-target controls)
+python scripts/paper/build_proxy_addon_table.py         # Table S4 (add-on across nine frozen backbones)
+python scripts/paper/build_oof_table.py                 # Table S5 (out-of-fold vs in-sample residual)
+python scripts/paper/build_gricvt_table.py              # Table S6 (validation-tuned GRiC_vt)
+python scripts/paper/build_interpret_table.py           # Table S7 (inspectable corrector weights)
+python scripts/paper/build_supplementary.py             # assembles supplement.tex
 ```
-
-Console summaries of each comparison are available via the `analyze_*` scripts
-(`analyze_trainval`, `analyze_robustness`, `analyze_aspublished`, ...).
 
 ## Data and caches
 

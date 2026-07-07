@@ -8,8 +8,7 @@ The backbone is selectable: architecture="gcn" co-trains a 2-layer GCN (a same-b
 contrast that isolates co-train vs fixed), while passing a method-family encoder
 (FH-GNN: dmpnn-style, MLFGNN: gat branch, Add-GNN reconstruction: gin-family) gives the
 paper-level reconstruction setting. Same manual block, splits/seeds, and train+valid protocol
-(select the epoch on validation, refit on train+valid, score the test once). KROVEX is omitted:
-its Kronecker product is ill-defined on an embedding that changes during training.
+(select the epoch on validation, refit on train+valid, score the test once).
 
 heads: concat (MLP-concat), fh, add, mlf (the fusion heads from fusion.py).
 """
@@ -146,11 +145,13 @@ def run_cotrain_one(dataset, seed, heads=HEADS, device="cuda:0", sel_epochs=100,
     rows: list[dict] = []
     for hk in heads:
         t = time.perf_counter()
-        # selection: manual + y standardized on train; pick best epoch on valid
+        # selection: manual + y standardized on train; pick best epoch on valid.
+        # Validation labels are put on the model's output scale (yt_sel is standardized
+        # for regression) so the MAE-based epoch selection is scored consistently.
         yt_sel, _ = y_target(tr)
         g_sel = _build_graphs(split, yt_sel, preprocess_manual(raw, tr))
         state, ep = _train(g_sel, tr_idx, raw.shape[1], hk, task, dev, seed, sel_epochs,
-                           val_idx=va_idx, val_y=labels[va], metric=metric,
+                           val_idx=va_idx, val_y=yt_sel[va], metric=metric,
                            architecture=architecture, n_layers=n_layers)
         # refit: manual + y standardized on train+valid; train ep epochs; predict test
         yt_tv, (mu, sd) = y_target(trval)

@@ -14,7 +14,6 @@ Operators (all on the fixed GCN embedding + manual block):
   mlfgnn          MLFGNN reconstruction interaction/cross attention (multi-head attention over the two
                   modality tokens) (J. Chem. Inf. Model. 2025); the Graph Transformer branch
                   from the published model is omitted in this reconstruction.
-  krovex          KROVEX Kronecker outer product: PCA(h) (x) screened descriptors -> BN-MLP
   gated_ensemble  (tier 2) prediction-level gate: gate*gnn + (1-gate)*manual, learned gate
 """
 
@@ -25,8 +24,6 @@ import time
 import numpy as np
 import torch
 from scipy.special import expit
-from sklearn.decomposition import PCA
-from sklearn.linear_model import ElasticNetCV
 from torch import nn
 
 from recap.data.loaders import load_features, load_gnn_cache, load_labels, load_split, metric_and_task
@@ -36,10 +33,8 @@ from recap.preprocess.manual import preprocess_encoder, preprocess_manual
 
 PRIMARY_BLOCKS = tuple(ALL_BLOCKS.keys())
 CLIP = 1e-6
-KROVEX_NSIS = 30  # SIS screen size (KROVEX nsis)
-KROVEX_EMB_K = 20  # PCA graph-embedding dim for the Kronecker product (KROVEX)
 
-TIER = {"fh_gnn": "main", "add_gnn": "main", "mlfgnn": "main", "krovex": "main", "gated_ensemble": "tier2"}
+TIER = {"fh_gnn": "main", "add_gnn": "main", "mlfgnn": "main", "gated_ensemble": "tier2"}
 IMPLEMENTED = tuple(TIER)
 # add_gnn / mlfgnn are operator-level reconstructions (reconstruction notes in BASELINES.md).
 APPROXIMATE = ("add_gnn", "mlfgnn")
@@ -168,20 +163,6 @@ class MlfgnnHead(nn.Module):
         return self.head(out.mean(dim=1))
 
 
-class KronHead(nn.Module):
-    """BN-MLP head over the (standardized) Kronecker product features (KROVEX)."""
-
-    def __init__(self, in_dim):
-        super().__init__()
-        self.net = nn.Sequential(
-            nn.Linear(in_dim, 128), nn.BatchNorm1d(128), nn.ReLU(), nn.Dropout(0.3),
-            nn.Linear(128, 32), nn.BatchNorm1d(32), nn.ReLU(), nn.Linear(32, 1),
-        )
-
-    def forward(self, x):
-        return self.net(x)
-
-
 class GateNet(nn.Module):
     """Per-instance mixing gate from [h ; gnn_pred ; manual_pred] (tier-2 gated ensemble)."""
 
@@ -193,21 +174,6 @@ class GateNet(nn.Module):
         return self.net(x)
 
 
-def _select_descriptors(manual, y, tr):
-    """SIS screen (top-NSIS by |corr|) then ElasticNet keep-nonzero (single-pass approximation
-    of the original iterative screening)."""
-    mt, yt = manual[tr], y[tr].astype(float)
-    cor = np.array([abs(np.corrcoef(mt[:, j], yt)[0, 1]) if mt[:, j].std() > 0 else 0.0
-                    for j in range(mt.shape[1])])
-    top = np.argsort(np.nan_to_num(cor))[::-1][:KROVEX_NSIS]
-    try:
-        en = ElasticNetCV(l1_ratio=0.5, cv=3, n_alphas=20, max_iter=2000).fit(mt[:, top], yt)
-        keep = top[np.abs(en.coef_) > 1e-8]
-        return keep if len(keep) else top[:10]
-    except Exception:  # noqa: BLE001
-        return top[:10]
-
-
 def _predict_two_modality(make_model, h_pre, manual, gnn, labels, tr, va, te, task, metric, seed, device):
     """Train a [graph-emb, manual] fusion head (val-best epoch) and predict all rows.
     Shared by fh_gnn / add_gnn / mlfgnn (only the head module differs)."""
@@ -215,7 +181,9 @@ def _predict_two_modality(make_model, h_pre, manual, gnn, labels, tr, va, te, ta
     y_s, (mu, sd) = _standardize_reg(labels, tr, task)
     model = make_model(h_pre.shape[1], manual.shape[1])
     ht, mt = torch.tensor(h_pre, dtype=torch.float32), torch.tensor(manual, dtype=torch.float32)
-    model, _ep = _train_head(model, (ht[tr], mt[tr]), y_s[tr], (ht[va], mt[va]), labels[va], task, metric, device)
+    # Validation labels must match the head's output scale (standardized for regression),
+    # else the MAE-based epoch selection is scored on mismatched scales.
+    model, _ep = _train_head(model, (ht[tr], mt[tr]), y_s[tr], (ht[va], mt[va]), y_s[va], task, metric, device)
     pred = _infer(model, (ht, mt), device, task)
     pred = pred if task == "classification" else pred * sd + mu
     return np.clip(pred, CLIP, 1 - CLIP) if task == "classification" else pred
@@ -231,28 +199,6 @@ def _predict_add_gnn(*a):
 
 def _predict_mlfgnn(*a):
     return _predict_two_modality(MlfgnnHead, *a)
-
-
-def _build_kron(h_pre, manual, labels, fit_mask):
-    """Standardized Kronecker product PCA(h)⊗SIS-selected-desc; PCA/selection/scaling fit
-    on fit_mask only."""
-    pca = PCA(n_components=min(KROVEX_EMB_K, h_pre.shape[1])).fit(h_pre[fit_mask])
-    he = pca.transform(h_pre)
-    desc = manual[:, _select_descriptors(manual, labels, fit_mask)]
-    kron = (he[:, :, None] * desc[:, None, :]).reshape(he.shape[0], -1)
-    kmu, ksd = kron[fit_mask].mean(0), kron[fit_mask].std(0) + 1e-8
-    return ((kron - kmu) / ksd).astype(np.float32)
-
-
-def _predict_krovex(h_pre, manual, gnn, labels, tr, va, te, task, metric, seed, device):
-    _set_determinism(seed)
-    kron = _build_kron(h_pre, manual, labels, tr)
-    y_s, (mu, sd) = _standardize_reg(labels, tr, task)
-    kt = torch.tensor(kron, dtype=torch.float32)
-    model, _ep = _train_head(KronHead(kron.shape[1]), (kt[tr],), y_s[tr], (kt[va],), labels[va], task, metric, device)
-    pred = _infer(model, (kt,), device, task)
-    pred = pred if task == "classification" else pred * sd + mu
-    return np.clip(pred, CLIP, 1 - CLIP) if task == "classification" else pred
 
 
 def _predict_gated_ensemble(h_pre, manual, gnn, labels, tr, va, te, task, metric, seed, device):
@@ -307,7 +253,6 @@ OPERATORS = {
     "fh_gnn": _predict_fh_gnn,
     "add_gnn": _predict_add_gnn,
     "mlfgnn": _predict_mlfgnn,
-    "krovex": _predict_krovex,
     "gated_ensemble": _predict_gated_ensemble,
 }
 
@@ -317,8 +262,10 @@ def _two_modality_tv(make_model, h_s, m_s, h_t, m_t, gnn_s, gnn_t, labels, tr, v
     _set_determinism(seed)
     ys_s, _ = _standardize_reg(labels, tr, task)
     hs, ms = torch.tensor(h_s, dtype=torch.float32), torch.tensor(m_s, dtype=torch.float32)
+    # Validation labels on the head's (standardized-for-regression) output scale so the
+    # MAE-based epoch selection is scored consistently.
     _m, ep = _train_head(make_model(h_s.shape[1], m_s.shape[1]), (hs[tr], ms[tr]), ys_s[tr],
-                         (hs[va], ms[va]), labels[va], task, metric, device)
+                         (hs[va], ms[va]), ys_s[va], task, metric, device)
     _set_determinism(seed)  # reproducible refit init
     ys_t, (mu, sd) = _standardize_reg(labels, trval, task)
     ht, mt = torch.tensor(h_t, dtype=torch.float32), torch.tensor(m_t, dtype=torch.float32)
@@ -328,27 +275,10 @@ def _two_modality_tv(make_model, h_s, m_s, h_t, m_t, gnn_s, gnn_t, labels, tr, v
     return np.clip(pred, CLIP, 1 - CLIP) if task == "classification" else pred
 
 
-def _krovex_tv(h_s, m_s, h_t, m_t, gnn_s, gnn_t, labels, tr, va, trval, te, task, metric, seed, device):
-    _set_determinism(seed)
-    ks = _build_kron(h_s, m_s, labels, tr)
-    ys_s, _ = _standardize_reg(labels, tr, task)
-    kst = torch.tensor(ks, dtype=torch.float32)
-    _m, ep = _train_head(KronHead(ks.shape[1]), (kst[tr],), ys_s[tr], (kst[va],), labels[va], task, metric, device)
-    _set_determinism(seed)
-    kt = _build_kron(h_t, m_t, labels, trval)
-    ys_t, (mu, sd) = _standardize_reg(labels, trval, task)
-    ktt = torch.tensor(kt, dtype=torch.float32)
-    model = _fit_fixed(KronHead(kt.shape[1]), (ktt[trval],), ys_t[trval], ep, task, device)
-    pred = _infer(model, (ktt,), device, task)
-    pred = pred if task == "classification" else pred * sd + mu
-    return np.clip(pred, CLIP, 1 - CLIP) if task == "classification" else pred
-
-
 FUSION_TV = {
     "fh_gnn": lambda *a: _two_modality_tv(FHGnnHead, *a),
     "add_gnn": lambda *a: _two_modality_tv(AddGnnHead, *a),
     "mlfgnn": lambda *a: _two_modality_tv(MlfgnnHead, *a),
-    "krovex": _krovex_tv,
 }
 
 
