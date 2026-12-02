@@ -49,11 +49,12 @@ def test_tier_mapping_keeps_unfix_out_of_main():
     assert TIER["avg"] == "tier2"
 
 
-def test_fusion_tier_mapping():
-    from recap.experiments.fusion import APPROXIMATE, IMPLEMENTED, OPERATORS, TIER
+def test_reconstructed_fusion_heads_return_one_score_per_molecule():
+    import torch
+    from recap.baselines.fusion_heads import AddGnnHead, FHGnnHead, MlfgnnHead
 
-    for m in ("fh_gnn", "add_gnn", "mlfgnn"):
-        assert TIER[m] == "main"
-    assert TIER["gated_ensemble"] == "tier2"
-    assert set(IMPLEMENTED) == set(OPERATORS)  # every listed method is runnable
-    assert set(APPROXIMATE) <= set(IMPLEMENTED)  # approximate reconstructions are implemented
+    h, m = torch.randn(3, 8), torch.randn(3, 12)
+    for head in (AddGnnHead, FHGnnHead, MlfgnnHead):
+        output = head(8, 12)(h, m)
+        assert output.shape == (3, 1)
+        assert torch.isfinite(output).all()

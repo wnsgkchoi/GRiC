@@ -82,19 +82,42 @@ def metric_and_task(dataset: str) -> tuple[str, str]:
     return metric, task_from_metric(metric)
 
 
-def load_gnn_cache(cache_version: str, dataset: str, seed: int, split_df: pd.DataFrame):
-    """Return (h, oof_pred, final_pred) from a GNN cache, verified split-aligned."""
+def check_cache_rows(cached, split_df, fit_on=None):
+    """Verify row order, split membership and (when supplied) the GNN fitting pool."""
+    for key in ("source", "source_row_id", "split"):
+        if not np.array_equal(cached[key], split_df[key].to_numpy()):
+            raise ValueError(f"GNN cache {key} mismatch; use the matching split or rebuild the cache")
+    if fit_on is None:
+        return
+    if fit_on not in ("train", "trainval"):
+        raise ValueError("fit_on must be 'train' or 'trainval'")
+    if "fit_on" in cached:
+        matches = cached["fit_on"].item() == fit_on
+    else:
+        # Released train-only caches predate fit_on; finite OOF scores mark the fitting rows.
+        expected = split_df["split"].isin(("train", "valid") if fit_on == "trainval" else ("train",))
+        matches = "oof_pred" in cached and np.array_equal(np.isfinite(cached["oof_pred"]), expected)
+    if not matches:
+        raise ValueError(f"GNN cache was not fitted on {fit_on!r}; use a distinct --cache-version")
+
+
+def load_gnn_cache(cache_version: str, dataset: str, seed: int, split_df: pd.DataFrame,
+                   *, require_oof: bool = True, fit_on: str | None = None):
+    """Load (embedding, optional OOF scores, frozen scores) in split order.
+
+    Historical benchmark callers require OOF scores, while an IS fit uses only
+    the frozen scores. Archived caches with both score types support both modes.
+    """
     from recap.paths import GNN_CACHE_ROOT
 
     path = GNN_CACHE_ROOT / cache_version / f"{dataset}_seed{seed:03d}.npz"
     with np.load(path, allow_pickle=False) as cached:
+        check_cache_rows(cached, split_df, fit_on)
         h = cached["h"].astype(np.float32, copy=False)
-        oof_pred = cached["oof_pred"].astype(np.float32, copy=False)
         final_pred = cached["pred"].astype(np.float32, copy=False)
-        source = cached["source"].astype(str)
-        source_row_id = cached["source_row_id"].astype(int)
-    if not np.array_equal(source, split_df["source"].astype(str).to_numpy()):
-        raise ValueError(f"GNN cache source order mismatch for {dataset} seed{seed}")
-    if not np.array_equal(source_row_id, split_df["source_row_id"].to_numpy(dtype=int)):
-        raise ValueError(f"GNN cache source_row_id mismatch for {dataset} seed{seed}")
+        oof_pred = None
+        if require_oof:
+            if "oof_pred" not in cached:
+                raise ValueError(f"{path.name} has no fold scores; run build_gnn_cache.py with --with-oof")
+            oof_pred = cached["oof_pred"].astype(np.float32, copy=False)
     return h, oof_pred, final_pred

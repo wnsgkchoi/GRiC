@@ -15,9 +15,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DATA_ROOT = Path(os.environ.get("RECAP_DATA_ROOT", PROJECT_ROOT / "data"))
 CACHE_ROOT = Path(os.environ.get("RECAP_CACHE_ROOT", PROJECT_ROOT / "cache"))
 RESULTS_ROOT = Path(os.environ.get("RECAP_RESULTS_ROOT", PROJECT_ROOT / "results"))
-# Rendered paper artefacts (LaTeX tables, figures) are written here. This directory is
-# git-ignored local scratch (regenerable from the committed results CSVs), so the tables and
-# figures themselves are never committed or archived to Zenodo.
+# Local destination for optional rendering tools.
 PAPER_ROOT = Path(os.environ.get("RECAP_PAPER_ROOT", PROJECT_ROOT / "paper"))
 
 TDC_ROOT = DATA_ROOT / "tdc"

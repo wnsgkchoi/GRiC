@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Nonlinear residual-corrector probe: ridge (= GRiC) vs an untuned kernel-ridge corrector.
 
-For every endpoint and seed we reuse the committed gcn_tv cache (fixed GCN, K=3 out-of-fold
+For every endpoint and seed we reuse the gcn_tv cache (fixed GCN, K=3 out-of-fold
 predictions) and fit two correctors to the same out-of-fold residual: the linear ridge of GRiC
 (alpha=3000) and an RBF kernel ridge (alpha=1, gamma by the median heuristic -- a data-driven default,
 not per-endpoint tuning). Both corrections are added to the full-data encoder and clipped; we score
@@ -23,7 +23,7 @@ import pandas as pd  # noqa: E402
 from sklearn.kernel_ridge import KernelRidge  # noqa: E402
 from sklearn.metrics import pairwise_distances  # noqa: E402
 
-from recap.data.datasets import ADMET_DATASETS  # noqa: E402
+from recap.data.datasets import ADMET_DATASETS, parse_datasets, parse_seeds  # noqa: E402
 from recap.data.loaders import (load_features, load_gnn_cache, load_labels, load_split,  # noqa: E402
                                 metric_and_task)
 from recap.preprocess.manual import preprocess_manual  # noqa: E402
@@ -76,11 +76,13 @@ def main():
     ap.add_argument("--datasets", default=",".join(ADMET_DATASETS))
     ap.add_argument("--seeds", default=",".join(map(str, SEEDS)))
     args = ap.parse_args()
+    failed = False
+    OUT.parent.mkdir(parents=True, exist_ok=True)
     done = set()
     if OUT.exists():
         done = {(r.dataset, int(r.seed)) for r in pd.read_csv(OUT).itertuples()}
-    for ds in args.datasets.split(","):
-        for seed in [int(s) for s in args.seeds.split(",")]:
+    for ds in parse_datasets(args.datasets):
+        for seed in parse_seeds(args.seeds):
             if (ds, seed) in done:
                 continue
             try:
@@ -88,8 +90,9 @@ def main():
                 pd.DataFrame([r]).to_csv(OUT, mode="a", header=not OUT.exists(), index=False)
                 print(f"{ds} seed{seed}: ridge={r['ridge']:.3f} krr={r['krr']:.3f}", flush=True)
             except Exception as e:  # noqa: BLE001
+                failed = True
                 print(f"FAIL {ds} seed{seed}: {type(e).__name__}: {e}", flush=True)
-    return 0
+    return int(failed)
 
 
 if __name__ == "__main__":

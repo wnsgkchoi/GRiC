@@ -10,7 +10,7 @@ contrast that isolates co-train vs fixed), while passing a method-family encoder
 paper-level reconstruction setting. Same manual block, splits/seeds, and train+valid protocol
 (select the epoch on validation, refit on train+valid, score the test once).
 
-heads: concat (MLP-concat), fh, add, mlf (the fusion heads from fusion.py).
+heads: concat (MLP-concat), fh, add, mlf.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from torch_geometric.nn import GCNConv, global_mean_pool
 from recap.data.loaders import load_features, load_labels, load_split, metric_and_task
 from recap.encoders.gnn import _mol_to_graph
 from recap.eval.metrics import aligned, score_all, score_metric
-from recap.experiments.fusion import AddGnnHead, FHGnnHead, MlfgnnHead
+from recap.baselines.fusion_heads import AddGnnHead, FHGnnHead, MlfgnnHead
 from recap.preprocess.manual import preprocess_manual
 
 CLIP = 1e-6

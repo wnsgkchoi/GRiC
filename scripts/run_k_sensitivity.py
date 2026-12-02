@@ -6,7 +6,7 @@ predictions on train (the residual target) and each fold's predictions on the te
 corrector to the OOF residual; and score two test-time bases:
   recap     = f_full(test) + g(m)       -- standard GRiC; f_full reused from the gcn_tv cache.
   recap_ens = mean_k f_k(test) + g(m)   -- encoder matched to the OOF residual target g was fit on.
-Resumable: one row per (dataset, seed, K). Reads the committed gcn_tv cache; trains only fold models.
+Resumable: one row per (dataset, seed, K). Reads the gcn_tv cache; trains only fold models.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ import pandas as pd  # noqa: E402
 import torch  # noqa: E402
 
 from recap.encoders.gnn import GnnConfig, _fit_model, _mol_to_graph, _predict, _splitter  # noqa: E402
+from recap.data.datasets import parse_datasets, parse_seeds
 from recap.data.loaders import (load_features, load_gnn_cache, load_labels, load_split,  # noqa: E402
                                 metric_and_task)
 from recap.preprocess.manual import preprocess_manual  # noqa: E402
@@ -94,19 +95,21 @@ def main():
     ap.add_argument("--seeds", default="1,2,3,4,5")
     ap.add_argument("--out", default=str(RESULTS_ROOT / "tables" / "k_sensitivity.csv"))
     args = ap.parse_args()
+    failed = False
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     done = set()
     if out.exists():
         d = pd.read_csv(out)
         done = {(r.dataset, int(r.seed), int(r.K)) for r in d.itertuples()}
-    for ds in args.datasets.split(","):
-        for seed in [int(s) for s in args.seeds.split(",")]:
+    for ds in parse_datasets(args.datasets):
+        for seed in parse_seeds(args.seeds):
             try:
                 run_ds_seed(ds, seed, args.device, done, out)
             except Exception as e:  # noqa: BLE001
+                failed = True
                 print(f"[{args.device}] FAIL {ds} seed{seed}: {type(e).__name__}: {e}", flush=True)
-    return 0
+    return int(failed)
 
 
 if __name__ == "__main__":

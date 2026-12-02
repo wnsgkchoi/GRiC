@@ -28,10 +28,12 @@ import time
 import numpy as np
 
 from recap.baselines.readouts import mlp_full, oof_and_full_label, stacking_input, tuned_linear_full
+from recap.correction import GRiC
 from recap.correction.residual import (
     apply_additive,
     apply_learned_coef,
     centered_target,
+    fitting_scores,
     residual_target,
     ridge_corrector,
 )
@@ -79,7 +81,30 @@ def _best_alpha(gnn_final, manual_full, labels, va, metric, task):
     return best_w
 
 
-def run_one(dataset: str, seed: int, cache_version: str = "gcn", blocks=PRIMARY_BLOCKS) -> list[dict]:
+def score_gric(dataset, seed, cache_version="gcn_tv", *, residual_source="is", fit_on="trainval", block="all"):
+    """Score the primary fixed-penalty GRiC recipe on the official held-out test split."""
+    split = load_split(dataset, seed)
+    labels = load_labels(dataset, split).astype(np.float64)
+    metric, task = metric_and_task(dataset)
+    _, oof, frozen = load_gnn_cache(cache_version, dataset, seed, split,
+                                    require_oof=residual_source == "oof", fit_on=fit_on)
+    fit = split["split"].isin(("train", "valid") if fit_on == "trainval" else ("train",)).to_numpy()
+    test = split["split"].eq("test").to_numpy()
+    scores = fitting_scores(residual_source, frozen, oof)
+    features = load_features(block, dataset, split)[0]
+    model = GRiC(task).fit(features[fit], labels[fit], scores[fit])
+    prediction = model.predict(features[test], frozen[test])
+    return {
+        "dataset": dataset, "seed": seed, "variant": "recap", "block": block,
+        "residual_source": residual_source, "protocol": fit_on, "split": "test", "n_fit": int(fit.sum()),
+        "metric": metric, "task": task, "value": score_metric(labels[test], prediction, metric),
+        **score_all(labels[test], prediction, task),
+    }
+
+
+def run_one(dataset: str, seed: int, cache_version: str = "gcn", blocks=PRIMARY_BLOCKS,
+            *, residual_source="is") -> list[dict]:
+    """Run the train-only comparison battery, including OOF stacking controls."""
     split = load_split(dataset, seed)
     labels = load_labels(dataset, split)
     metric, task = metric_and_task(dataset)
@@ -87,7 +112,7 @@ def run_one(dataset: str, seed: int, cache_version: str = "gcn", blocks=PRIMARY_
     va = split["split"].to_numpy() == "valid"
     te = split["split"].to_numpy() == "test"
 
-    h, gnn_oof, gnn_final = load_gnn_cache(cache_version, dataset, seed, split)
+    h, gnn_oof, gnn_final = load_gnn_cache(cache_version, dataset, seed, split, fit_on="train")
     if task == "classification":
         gnn_oof = np.clip(gnn_oof, CLIP, 1.0 - CLIP)
         gnn_final = np.clip(gnn_final, CLIP, 1.0 - CLIP)
@@ -97,7 +122,7 @@ def run_one(dataset: str, seed: int, cache_version: str = "gcn", blocks=PRIMARY_
     for block in blocks:
         manual = preprocess_manual(load_features(block, dataset, split)[0], tr)
         y_tr = labels[tr].astype(np.float64)
-        resid = residual_target(y_tr, gnn_oof[tr])
+        resid = residual_target(y_tr, fitting_scores(residual_source, gnn_final, gnn_oof)[tr])
 
         # predictions, each with its own fit time. (variant -> (pred_full, fit_seconds))
         preds: dict[str, tuple[np.ndarray, float]] = {}
@@ -170,7 +195,7 @@ def run_one(dataset: str, seed: int, cache_version: str = "gcn", blocks=PRIMARY_
                 battery = score_all(labels[mask], pred[mask], task)
                 rows.append({
                     "dataset": dataset, "seed": seed, "block": block, "variant": name,
-                    "tier": TIER[name], "split": split_name, "metric": metric, "task": task,
+                    "residual_source": residual_source, "tier": TIER[name], "split": split_name, "metric": metric, "task": task,
                     "value": float(score_metric(labels[mask], pred[mask], metric)),
                     "fit_seconds": fit_seconds, **battery,
                 })

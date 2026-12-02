@@ -1,16 +1,18 @@
 """Extract the GRiC corrector's fitted weights to make the additive correction inspectable.
 
 For each endpoint the corrector g is a ridge model on standardized molecular features fit to the
-fixed GCN's out-of-fold residual (the exact primary-experiment recipe). Because the features are
+fixed GCN's out-of-fold residual (the OOF control). Because the features are
 standardized, the coefficient magnitude |w_j| ranks how strongly each feature drives the
 correction. We average |w| and the signed w over the five manuscript seeds (the residual target
 depends on the GNN training seed) and report the interpretable RDKit two-dimensional descriptor
 block using the feature-family labels returned by the loader.
 
-Output (committed): results/tables/corrector_weights.csv
+Output: results/tables/corrector_weights.csv
   columns: dataset, task, rank, feature, block, mean_w, mean_absw, frac_rdkit2d_top20
 """
 from __future__ import annotations
+
+import argparse
 
 import csv
 import sys
@@ -25,10 +27,10 @@ from recap.correction.residual import residual_target
 from recap.data.loaders import (
     load_features, load_gnn_cache, load_labels, load_split, metric_and_task,
 )
+from recap.paths import RESULTS_ROOT
 from recap.preprocess.manual import preprocess_manual
 
-ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "results/tables/corrector_weights.csv"
+OUT = RESULTS_ROOT / "tables" / "corrector_weights.csv"
 ALPHA = 3000.0
 SEEDS = range(1, 6)
 CLIP = 1e-6
@@ -98,4 +100,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    argparse.ArgumentParser(description=__doc__).parse_args()
     main()

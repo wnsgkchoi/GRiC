@@ -123,16 +123,13 @@ def cmd_build(args) -> int:
             continue
         for ds in datasets:
             for sd in seeds:
-                if not (GNN_CACHE_ROOT / cv / f"{ds}_seed{sd:03d}.npz").exists():
-                    tasks.append((cv, arch, nl, hid, ep, ds, sd))
+                tasks.append((cv, arch, nl, hid, ep, ds, sd))
     mine = [t for k, t in enumerate(tasks) if k % n == i]
-    print(f"[build {i}/{n}] {len(mine)} of {len(tasks)} missing tasks on {args.device}", flush=True)
+    print(f"[build {i}/{n}] {len(mine)} of {len(tasks)} tasks on {args.device}", flush=True)
     for (cv, arch, nl, hid, ep, ds, sd) in mine:
-        if (GNN_CACHE_ROOT / cv / f"{ds}_seed{sd:03d}.npz").exists():
-            continue
         prepare_gnn_cache(GnnConfig(
             dataset=ds, seed=sd, device=args.device, cache_version=cv, architecture=arch,
-            n_layers=nl, hidden_dim=hid, epochs=ep, fit_on="train",
+            n_layers=nl, hidden_dim=hid, epochs=ep, fit_on="train", with_oof=True, archived_training_order=True,
         ))
         print(f"[build {i}/{n}] {cv:12s} {ds:32s} seed{sd:03d} ep{ep} done", flush=True)
     print(f"[build {i}/{n}] DONE", flush=True)
@@ -175,10 +172,11 @@ def cmd_consolidate(args) -> int:
         return 1
     df = pd.concat([pd.read_csv(s) for s in shards], ignore_index=True)
     # The epoch-budget sweep is a single-seed design-sensitivity diagnostic (seed 1), matching the
-    # ridge-penalty sweep. Keep only seed 1 so the committed CSV, figures, and text stay consistent
+    # ridge-penalty sweep. Keep only seed 1 so the generated CSV, figures, and text stay consistent
     # even if extra-seed shards happen to be present locally.
     df = df[df["seed"] == 1].reset_index(drop=True)
     out = RESULTS_ROOT / "tables" / "epoch_sweep.csv"
+    out.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(out, index=False)
     print(f"wrote {out}  ({len(df)} rows, {df.dataset.nunique()} datasets, "
           f"{sorted(df.epochs.unique())} epochs, backbones={sorted(df.backbone.unique())})")
@@ -204,7 +202,7 @@ def cmd_smoke(args) -> int:
 
     ds, sd, cv = args.dataset, args.seed, args.cache_version
     lean = {r["variant"]: r["value"] for r in score_valid(ds, sd, cv)}
-    full = run_one(ds, sd, cache_version=cv, blocks=("all",))
+    full = run_one(ds, sd, cache_version=cv, blocks=("all",), residual_source="oof")
     ref = {r["variant"]: r["value"] for r in full
            if r["split"] == "valid" and r["variant"] in ("gnn_only", "recap")}
     print(f"smoke {ds} seed{sd:03d} cv={cv}")

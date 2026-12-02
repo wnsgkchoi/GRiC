@@ -23,7 +23,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from recap.baselines.readouts import make_label_estimator, predict_label, stacking_input, tuned_linear_full
-from recap.correction.residual import apply_additive, residual_target, ridge_corrector
+from recap.correction.residual import apply_additive, fitting_scores, residual_target, ridge_corrector
 from recap.data.loaders import load_features, load_gnn_cache, load_labels, load_split, metric_and_task
 from recap.eval.metrics import aligned, score_all, score_metric
 from recap.experiments.valtuned import select_lambda_beta
@@ -72,11 +72,11 @@ class TrainvalPreds:
     fin_t: np.ndarray   # GNN final prediction, train+valid refit (clipped for clf)
     m_tv: np.ndarray    # manual features, standardized on train+valid
     hp_t: np.ndarray    # encoder embedding, standardized on train+valid
-    resid_t: np.ndarray  # OOF residual target on train+valid (the GRiC corrector target)
+    resid_t: np.ndarray  # selected IS or OOF residual target on train+valid
     y: np.ndarray       # labels as float64
 
 
-def build_trainval_preds(dataset, seed, sel_cache="gcn", tv_cache="gcn_tv", block="all") -> TrainvalPreds:
+def build_trainval_preds(dataset, seed, sel_cache="gcn", tv_cache="gcn_tv", block="all", *, residual_source="is") -> TrainvalPreds:
     """Reproduce the trainval refit protocol and return every variant's prediction
     vector (no scoring). Single source of truth shared by run_trainval_one (scoring)
     and the mechanism analysis (per-molecule decomposition + residual-target controls)."""
@@ -93,15 +93,15 @@ def build_trainval_preds(dataset, seed, sel_cache="gcn", tv_cache="gcn_tv", bloc
     m_sel = preprocess_manual(raw_manual, tr)       # selection: standardize on train
     m_tv = preprocess_manual(raw_manual, trval)     # refit: standardize on train+valid
 
-    h_s, oof_s, fin_s = load_gnn_cache(sel_cache, dataset, seed, split)   # train-only GNN
-    h_t, oof_t, fin_t = load_gnn_cache(tv_cache, dataset, seed, split)    # train+valid GNN
+    h_s, oof_s, fin_s = load_gnn_cache(sel_cache, dataset, seed, split, fit_on="train")   # train-only GNN
+    h_t, oof_t, fin_t = load_gnn_cache(tv_cache, dataset, seed, split, fit_on="trainval")    # train+valid GNN
     if task == "classification":
         oof_s, fin_s = np.clip(oof_s, CLIP, 1 - CLIP), np.clip(fin_s, CLIP, 1 - CLIP)
         oof_t, fin_t = np.clip(oof_t, CLIP, 1 - CLIP), np.clip(fin_t, CLIP, 1 - CLIP)
     hp_s = preprocess_encoder(h_s, tr)
     hp_t = preprocess_encoder(h_t, trval)
-    resid_s = residual_target(y[tr], oof_s[tr])
-    resid_t = residual_target(y[trval], oof_t[trval])
+    resid_s = residual_target(y[tr], fitting_scores(residual_source, fin_s, oof_s)[tr])
+    resid_t = residual_target(y[trval], fitting_scores(residual_source, fin_t, oof_t)[trval])
 
     # --- selection (train-only gcn + valid) ---
     man_train, alpha_man = tuned_linear_full(m_sel, labels, tr, va, task, metric, seed)
@@ -142,14 +142,14 @@ def build_trainval_preds(dataset, seed, sel_cache="gcn", tv_cache="gcn_tv", bloc
     )
 
 
-def run_trainval_one(dataset, seed, sel_cache="gcn", tv_cache="gcn_tv", block="all") -> list[dict]:
-    P = build_trainval_preds(dataset, seed, sel_cache, tv_cache, block)
+def run_trainval_one(dataset, seed, sel_cache="gcn", tv_cache="gcn_tv", block="all", *, residual_source="is") -> list[dict]:
+    P = build_trainval_preds(dataset, seed, sel_cache, tv_cache, block, residual_source=residual_source)
     labels, te, task, metric = P.labels, P.te, P.task, P.metric
     rows: list[dict] = []
     for (variant, protocol), pred in P.preds.items():
         rows.append({
             "dataset": dataset, "seed": seed, "block": block, "variant": variant, "tier": TIER[variant],
-            "protocol": protocol, "split": "test", "metric": metric, "task": task,
+            "residual_source": residual_source, "protocol": protocol, "split": "test", "metric": metric, "task": task,
             "value": float(score_metric(labels[te], pred[te], metric)),
             **score_all(labels[te], pred[te], task),
         })

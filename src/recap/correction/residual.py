@@ -1,8 +1,8 @@
 """Residual-correction primitives.
 
-The method fits a *corrector* from preprocessed manual features to a *target*
-(the fixed GNN's out-of-fold residual, or a centered-label control), cross-fitted
-for honesty, then adds the shrunk correction to the fixed GNN prediction.
+GRiC fits a ridge corrector to in-sample errors from a frozen predictor. The
+experimental helpers below also supply cross-fitted predictions for baselines
+and residual-source controls.
 
 Design choices are deliberately decoupled so the mechanism grid can vary one axis
 at a time:
@@ -23,8 +23,17 @@ CLIP_EPS = 1e-6
 
 # --- targets ----------------------------------------------------------------
 def residual_target(y_train: np.ndarray, base_oof_train: np.ndarray) -> np.ndarray:
-    """Signed OOF residual y - base_oof (the squared-error-optimal correction target)."""
+    """Signed error between fitting labels and the supplied GNN scores (IS or OOF)."""
     return y_train.astype(np.float64) - base_oof_train.astype(np.float64)
+
+
+def fitting_scores(residual_source, frozen_scores, oof_scores):
+    """Select the scores subtracted from fitting labels."""
+    if residual_source == "is":
+        return frozen_scores
+    if residual_source == "oof" and oof_scores is not None:
+        return oof_scores
+    raise ValueError("residual_source must be 'is', or 'oof' with cached fold scores")
 
 
 def centered_target(y_train: np.ndarray) -> np.ndarray:

@@ -1,9 +1,8 @@
 #!/usr/bin/env python
-"""Train+valid refit vs train-only protocol comparison, one CSV per (dataset, seed).
+"""Benchmark the train-only and train+validation readouts, including OOF-based Stacking.
 
-Needs both the train-only cache (--sel-cache, default gcn) and the train+valid cache
-(--tv-cache, default gcn_tv, built via build_gnn_cache.py --fit-on trainval).
-Shardable + resumable; progress/ETA via the shared reporter.
+Build both the train-only and train+validation GNN caches with --with-oof for
+Stacking. GRiC uses the final GNN's fitting scores by default in both protocols.
 """
 
 from __future__ import annotations
@@ -18,45 +17,32 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import pandas as pd  # noqa: E402
-
-from recap.data.datasets import ADMET_DATASETS, parse_seeds  # noqa: E402
-from recap.experiments.trainval import run_trainval_one  # noqa: E402
-from recap.paths import RESULTS_ROOT  # noqa: E402
-from recap.util.progress import ProgressReporter  # noqa: E402
+from _experiment_shards import run_shards
+from recap.data.datasets import parse_datasets, parse_seeds
+from recap.experiments.trainval import run_trainval_one
+from recap.paths import RESULTS_ROOT
 
 
 def main() -> int:
-    p = argparse.ArgumentParser()
+    p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--datasets", default="all")
     p.add_argument("--seeds", default="1:6")
     p.add_argument("--sel-cache", default="gcn")
     p.add_argument("--tv-cache", default="gcn_tv")
     p.add_argument("--block", default="all")
-    p.add_argument("--out-name", default="trainval")
+    p.add_argument("--residual-source", choices=("is", "oof"), default="is",
+                   help="Target used for GRiC; Stacking always uses fold scores when fitting")
+    p.add_argument("--out-name", help="Result directory under RECAP_RESULTS_ROOT (default: trainval_is or trainval_oof)")
     args = p.parse_args()
-    datasets = list(ADMET_DATASETS) if args.datasets == "all" else [d for d in args.datasets.split(",") if d]
-    seeds = parse_seeds(args.seeds)
 
-    out_dir = RESULTS_ROOT / args.out_name
-    out_dir.mkdir(parents=True, exist_ok=True)
-    units = [(d, s) for d in datasets for s in seeds]
-    done0 = sum((out_dir / f"{d}_seed{s:03d}.csv").exists() for d, s in units)
-    progress = ProgressReporter(
-        total=len(units), label=args.out_name, done=done0,
-        heartbeat_path=out_dir / ".progress.json",
+    directory = RESULTS_ROOT / (args.out_name or f"trainval_{args.residual_source}")
+    settings = {"experiment": "trainval", "selection_cache": args.sel_cache, "refit_cache": args.tv_cache,
+                "feature_block": args.block, "residual_source": args.residual_source}
+    run_shards(
+        directory, parse_datasets(args.datasets), parse_seeds(args.seeds), settings,
+        lambda dataset, seed: run_trainval_one(dataset, seed, args.sel_cache, args.tv_cache, args.block,
+                                               residual_source=args.residual_source),
     )
-    for dataset, seed in units:
-        out = out_dir / f"{dataset}_seed{seed:03d}.csv"
-        if out.exists():
-            continue
-        try:
-            rows = run_trainval_one(dataset, seed, args.sel_cache, args.tv_cache, args.block)
-            pd.DataFrame(rows).to_csv(out, index=False)
-            progress.tick(f"{dataset}_seed{seed:03d}", ok=True)
-        except Exception as exc:  # noqa: BLE001
-            progress.tick(f"{dataset}_seed{seed:03d}: {exc}", ok=False)
-    progress.finish()
     return 0
 
 

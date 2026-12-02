@@ -114,5 +114,5 @@ def decomp_rows(P) -> list[dict]:
 
 def mechanism_one(dataset: str, seed: int):
     """Returns (control_row, decomp_rows) for one (dataset, seed) under the trainval protocol."""
-    P = build_trainval_preds(dataset, seed)
+    P = build_trainval_preds(dataset, seed, residual_source="oof")
     return control_row(P), decomp_rows(P)

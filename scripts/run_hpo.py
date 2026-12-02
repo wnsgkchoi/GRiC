@@ -2,13 +2,14 @@
 """Ridge-penalty (lambda) sensitivity sweep -- the experiment behind Figure 6 and Figure S5.
 
 Sweeps lambda over orders of magnitude on the fixed GCN (beta fixed at 1), scoring the test set per
-endpoint, and writes the committed diagnostic table results/tables/hpo_lambda.csv. This is a
-single-seed (seed 1) design-sensitivity diagnostic: GRiC fixes lambda=3000 a priori, so the sweep
-documents insensitivity rather than selecting a value. The figure is rendered separately by
-scripts/paper/build_hpo_figure.py (which reads this CSV).
+endpoint, and writes the diagnostic table results/tables/hpo_lambda.csv. This is a
+single-seed (seed 1) sensitivity analysis of the historical OOF control. The primary
+model uses the shared penalty of 3,000 informed by earlier validation experiments.
 """
 
 from __future__ import annotations
+
+import argparse
 
 import sys
 from pathlib import Path
@@ -65,4 +66,5 @@ def sweep():
 
 
 if __name__ == "__main__":
+    argparse.ArgumentParser(description=__doc__).parse_args()
     raise SystemExit(0 if sweep() is not None else 1)

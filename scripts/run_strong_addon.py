@@ -30,15 +30,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from recap.correction.residual import apply_additive, residual_target, ridge_corrector  # noqa: E402
+from recap.correction import GRiC  # noqa: E402
 from recap.data.datasets import ADMET_DATASETS, parse_seeds  # noqa: E402
 from recap.data.loaders import load_features, load_labels, load_split, metric_and_task  # noqa: E402
 from recap.encoders.gnn import GnnConfig, _fit_model, _mol_to_graph, _predict  # noqa: E402
 from recap.eval.metrics import aligned, score_all, score_metric  # noqa: E402
 from recap.paths import RESULTS_ROOT  # noqa: E402
-from recap.preprocess.manual import preprocess_manual  # noqa: E402
 
-LAM, BETA, CLIP = 3000.0, 1.0, 1e-6
+CLIP = 1e-6
 # naive per-dataset grid over the strong D-MPNN's capacity; epochs handled by early stopping
 GRID = [dict(hidden_dim=h, n_layers=d) for h in (128, 256) for d in (3, 5)]
 
@@ -80,19 +79,18 @@ def run_one(dataset: str, seed: int, device: str, block: str = "all") -> list[di
     fin = _predict(model, graphs, np.arange(len(graphs)), cfg, task)
     if task == "classification":
         fin = np.clip(fin, CLIP, 1 - CLIP)
-    manual = preprocess_manual(load_features(block, dataset, split)[0], tr)
-    y = labels.astype(np.float64)
-    resid_ins = residual_target(y[tr], fin[tr])                # NO cross-fitting
-    recap_ins = apply_additive(fin, ridge_corrector(manual, tr, resid_ins, LAM, seed + 101)[1], BETA, task)
+    features = load_features(block, dataset, split)[0]
+    corrector = GRiC(task).fit(features[tr], labels[tr], fin[tr])
+    recap_ins = corrector.predict(features[te], fin[te])
 
     rows = []
-    for name, pred in (("gnn_only", fin), ("recap_insample", recap_ins)):
+    for name, pred in (("gnn_only", fin[te]), ("recap_insample", recap_ins)):
         rows.append({
             "dataset": dataset, "seed": seed, "backbone": "dmpnn_strong", "variant": name,
             "sel_hidden": gsel["hidden_dim"], "sel_depth": gsel["n_layers"],
             "split": "test", "metric": metric, "task": task,
-            "value": float(score_metric(labels[te], pred[te], metric)),
-            **score_all(labels[te], pred[te], task),
+            "value": float(score_metric(labels[te], pred, metric)),
+            **score_all(labels[te], pred, task),
         })
     return rows
 
@@ -104,6 +102,7 @@ def main() -> int:
     p.add_argument("--device", default="cuda:0")
     p.add_argument("--out-name", default="strong_addon")
     args = p.parse_args()
+    failed = False
     datasets = list(ADMET_DATASETS) if args.datasets == "all" else [d for d in args.datasets.split(",") if d]
     seeds = parse_seeds(args.seeds)
 
@@ -118,8 +117,9 @@ def main() -> int:
                 pd.DataFrame(run_one(dataset, seed, args.device)).to_csv(out, index=False)
                 print(f"[{args.device}] {dataset}_seed{seed:03d} done", flush=True)
             except Exception as exc:  # noqa: BLE001
+                failed = True
                 print(f"[{args.device}] {dataset}_seed{seed:03d} FAIL: {exc}", flush=True)
-    return 0
+    return int(failed)
 
 
 if __name__ == "__main__":

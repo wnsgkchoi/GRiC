@@ -14,6 +14,8 @@ GRiC separates from the combiners (for choosing the main-text vs supplement vs e
 
 from __future__ import annotations
 
+import argparse
+
 import json
 import sys
 from pathlib import Path
@@ -35,7 +37,7 @@ def one(ds, seeds=(1, 2, 3, 4, 5)):
     T = dict(N=0, shared=0, man=0, gnn=0)
     RB = {v: dict(rn=0, rh=0, tn=0, th=0) for v in METHODS}
     for seed in seeds:
-        P = build_trainval_preds(ds, seed)
+        P = build_trainval_preds(ds, seed, residual_source="oof")
         if P.task != "classification":
             return None
         te = P.te
@@ -83,4 +85,5 @@ def main():
 
 
 if __name__ == "__main__":
+    argparse.ArgumentParser(description=__doc__).parse_args()
     raise SystemExit(main())

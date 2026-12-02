@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Run the primary experiment (shardable), one CSV per (dataset, seed)."""
+"""Evaluate fixed-penalty GRiC on the official test set, one CSV per endpoint and seed."""
 
 from __future__ import annotations
 
@@ -13,42 +13,32 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import pandas as pd  # noqa: E402
-
-from recap.data.datasets import ADMET_DATASETS, parse_seeds  # noqa: E402
-from recap.experiments.primary import run_one  # noqa: E402
-from recap.paths import RESULTS_ROOT  # noqa: E402
-from recap.util.progress import ProgressReporter  # noqa: E402
+from _experiment_shards import run_shards
+from recap.data.datasets import parse_datasets, parse_seeds
+from recap.experiments.primary import score_gric
+from recap.paths import RESULTS_ROOT
 
 
 def main() -> int:
-    p = argparse.ArgumentParser()
+    p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--datasets", default="all")
-    p.add_argument("--seeds", default="1:6")
-    p.add_argument("--cache-version", default="gcn")
-    p.add_argument("--out-name", default="primary")
+    p.add_argument("--seeds", default="1:6", help="Comma-separated seeds or a half-open range")
+    p.add_argument("--residual-source", choices=("is", "oof"), default="is",
+                   help="Use the frozen GNN's fitting scores (default) or cached held-out fold scores")
+    p.add_argument("--fit-on", choices=("train", "trainval"), default="trainval")
+    p.add_argument("--cache-version", help="Defaults to gcn_tv for trainval and gcn for train")
+    p.add_argument("--out-name", help="Result directory under RECAP_RESULTS_ROOT (default: primary_is or primary_oof)")
     args = p.parse_args()
-    datasets = list(ADMET_DATASETS) if args.datasets == "all" else [d for d in args.datasets.split(",") if d]
-    seeds = parse_seeds(args.seeds)
 
-    out_dir = RESULTS_ROOT / args.out_name
-    out_dir.mkdir(parents=True, exist_ok=True)
-    units = [(d, s) for d in datasets for s in seeds]
-    done0 = sum((out_dir / f"{d}_seed{s:03d}.csv").exists() for d, s in units)
-    progress = ProgressReporter(
-        total=len(units), label=args.out_name, done=done0,
-        heartbeat_path=out_dir / ".progress.json",
+    version = args.cache_version or ("gcn_tv" if args.fit_on == "trainval" else "gcn")
+    directory = RESULTS_ROOT / (args.out_name or f"primary_{args.residual_source}")
+    settings = {"experiment": "gric", "cache_version": version, "fit_on": args.fit_on,
+                "residual_source": args.residual_source, "feature_block": "all"}
+    run_shards(
+        directory, parse_datasets(args.datasets), parse_seeds(args.seeds), settings,
+        lambda dataset, seed: [score_gric(dataset, seed, version, residual_source=args.residual_source,
+                                          fit_on=args.fit_on)],
     )
-    for dataset, seed in units:
-        out = out_dir / f"{dataset}_seed{seed:03d}.csv"
-        if out.exists():
-            continue
-        try:
-            pd.DataFrame(run_one(dataset, seed, args.cache_version)).to_csv(out, index=False)
-            progress.tick(f"{dataset}_seed{seed:03d}", ok=True)
-        except Exception as exc:  # noqa: BLE001
-            progress.tick(f"{dataset}_seed{seed:03d}: {exc}", ok=False)
-    progress.finish()
     return 0
 
 

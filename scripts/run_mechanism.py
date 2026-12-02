@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Mechanism analysis on the trainval (headline) protocol.
 
-Produces two committed tables, both on the SAME fixed-GCN + train+valid-refit path as the
+Produces two tables, both on the SAME fixed-GCN + train+valid-refit path as the
 main results (verified to reproduce trainval.csv bit-for-bit via build_trainval_preds):
 
   results/tables/mechanism_controls.csv   -- GRiC vs residual-target controls
@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import pandas as pd  # noqa: E402
 
-from recap.data.datasets import ADMET_DATASETS  # noqa: E402
+from recap.data.datasets import ADMET_DATASETS, parse_datasets, parse_seeds  # noqa: E402
 from recap.experiments.mechanism import mechanism_one  # noqa: E402
 from recap.paths import RESULTS_ROOT  # noqa: E402
 
@@ -51,12 +51,14 @@ def main():
     ap.add_argument("--seeds", default=",".join(map(str, SEEDS)))
     ap.add_argument("--jobs", type=int, default=8, help="parallel worker processes (CPU)")
     args = ap.parse_args()
+    failed = False
+    OUT_CTRL.parent.mkdir(parents=True, exist_ok=True)
 
     done = set()
     if OUT_CTRL.exists():
         done = {(r.dataset, int(r.seed)) for r in pd.read_csv(OUT_CTRL).itertuples()}
-    pending = [(ds, int(s)) for ds in args.datasets.split(",")
-               for s in args.seeds.split(",") if (ds, int(s)) not in done]
+    pending = [(ds, s) for ds in parse_datasets(args.datasets)
+               for s in parse_seeds(args.seeds) if (ds, s) not in done]
     if not pending:
         print("nothing to do (all (dataset, seed) present)")
         return 0
@@ -67,6 +69,7 @@ def main():
             try:
                 ds, seed, ctrl, dec = fut.result()
             except Exception as e:  # noqa: BLE001
+                failed = True
                 print(f"FAIL: {type(e).__name__}: {e}", flush=True)
                 continue
             pd.DataFrame([ctrl]).to_csv(OUT_CTRL, mode="a", header=not OUT_CTRL.exists(), index=False)
@@ -75,7 +78,7 @@ def main():
             print(f"{ds} seed{seed}: recap={ctrl['recap']:.3f} "
                   f"(tc={ctrl['target_centered']:.3f} sh={ctrl['self_h']:.3f} "
                   f"pm={ctrl['permuted']:.3f}; recap-best_ctrl={d:+.3f})", flush=True)
-    return 0
+    return int(failed)
 
 
 if __name__ == "__main__":

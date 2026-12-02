@@ -5,15 +5,14 @@ dependencies:
   - python=3.11.6
   - pip
   - pip:
-      # Pinned to the exact versions used to produce all reported results.
-      # NOTE: torch was installed with the cu128 wheel; for GPU reproduction use
-      #   pip install torch==2.10.0 --index-url https://download.pytorch.org/whl/cu128
+      - setuptools==80.10.2
       - torch==2.10.0
       - torch-geometric==2.7.0
-      - rdkit==2022.9.5
+      - rdkit-pypi==2022.9.5
       - scikit-learn==1.8.0
       - numpy==1.26.4
       - pandas==3.0.2
       - scipy==1.16.3
       - PyTDC==0.4.1
-      - pyyaml
+      - filelock==3.24.0
+      - pytest==9.0.3

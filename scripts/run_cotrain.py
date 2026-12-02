@@ -37,6 +37,7 @@ def main() -> int:
     p.add_argument("--n-layers", type=int, default=2)
     p.add_argument("--out-name", default="cotrain")
     args = p.parse_args()
+    failed = False
     datasets = list(ADMET_DATASETS) if args.datasets == "all" else [d for d in args.datasets.split(",") if d]
     seeds = parse_seeds(args.seeds)
     heads = [h for h in args.heads.split(",") if h]
@@ -57,9 +58,10 @@ def main() -> int:
             pd.DataFrame(rows).to_csv(out, index=False)
             progress.tick(f"{dataset}_seed{seed:03d}", ok=True)
         except Exception as exc:  # noqa: BLE001
+            failed = True
             progress.tick(f"{dataset}_seed{seed:03d}: {exc}", ok=False)
     progress.finish()
-    return 0
+    return int(failed)
 
 
 if __name__ == "__main__":

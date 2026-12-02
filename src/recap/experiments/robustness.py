@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from recap.correction.residual import apply_additive, residual_target, ridge_corrector
+from recap.correction.residual import apply_additive, fitting_scores, residual_target, ridge_corrector
 from recap.data.loaders import load_features, load_gnn_cache, load_labels, load_split, metric_and_task
 from recap.eval.metrics import score_all, score_metric
 from recap.experiments.valtuned import select_lambda_beta
@@ -21,7 +21,7 @@ BACKBONES = ("gcn", "gin", "gat", "sage", "gcn_wide", "attentivefp", "dmpnn", "g
 SEEDS = (0, 1, 2, 3, 4)
 
 
-def run_robustness_one(dataset, seed, backbones=BACKBONES, block="all") -> list[dict]:
+def run_robustness_one(dataset, seed, backbones=BACKBONES, block="all", *, residual_source="is") -> list[dict]:
     split = load_split(dataset, seed)
     labels = load_labels(dataset, split)
     metric, task = metric_and_task(dataset)
@@ -33,19 +33,18 @@ def run_robustness_one(dataset, seed, backbones=BACKBONES, block="all") -> list[
 
     rows: list[dict] = []
     for bb in backbones:
-        try:
-            _h, oof, fin = load_gnn_cache(bb, dataset, seed, split)
-        except FileNotFoundError:
-            continue
+        _h, oof, fin = load_gnn_cache(bb, dataset, seed, split,
+                                      require_oof=residual_source == "oof", fit_on="train")
+        fit_scores = fitting_scores(residual_source, fin, oof)
         if task == "classification":
-            oof, fin = np.clip(oof, CLIP, 1 - CLIP), np.clip(fin, CLIP, 1 - CLIP)
-        resid = residual_target(y[tr], oof[tr])
+            fit_scores, fin = np.clip(fit_scores, CLIP, 1 - CLIP), np.clip(fin, CLIP, 1 - CLIP)
+        resid = residual_target(y[tr], fit_scores[tr])
         recap = apply_additive(fin, ridge_corrector(manual, tr, resid, DEFAULT_ALPHA, seed + 101)[1], DEFAULT_BETA, task)
         rv = select_lambda_beta(manual, tr, va, resid, fin, labels, task, metric, seed)[0]
         for name, pred in (("gnn_only", fin), ("recap", recap), ("recap_valtuned", rv)):
             rows.append({
                 "dataset": dataset, "seed": seed, "backbone": bb, "variant": name,
-                "split": "test", "metric": metric, "task": task,
+                "residual_source": residual_source, "split": "test", "metric": metric, "task": task,
                 "value": float(score_metric(labels[te], pred[te], metric)),
                 **score_all(labels[te], pred[te], task),
             })

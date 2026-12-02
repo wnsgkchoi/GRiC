@@ -1,16 +1,8 @@
 #!/usr/bin/env python
-"""Consolidate raw per-shard result CSVs into the committed paper-ready tables.
+"""Combine generated per-seed CSVs and summarize the official endpoint metric.
 
-Reads ``results/<experiment>/*.csv`` (the resumable raw shards, gitignored) and
-writes two tidy tables under the committed ``results/tables/``:
-
-  results/tables/<experiment>.csv          full long table (every metric, every shard)
-  results/tables/<experiment>_summary.csv  per (dataset, block, variant, split) mean/std
-                                           over seeds for the TDC-primary metric `value`
-
-The summary is the paper-facing artifact (mean +/- std, TDC-leaderboard style); the
-full table is the reproducible source of every reported number. Both are committed so
-the Zenodo release is self-contained without the heavy raw shards.
+Read results/<experiment>/*.csv and write the combined observations and
+mean, standard deviation and seed count under results/tables/.
 """
 
 from __future__ import annotations
@@ -25,7 +17,10 @@ import pandas as pd  # noqa: E402
 
 from recap.paths import RESULTS_ROOT  # noqa: E402
 
-GROUP_KEYS = ["dataset", "block", "variant", "tier", "mode", "split", "metric", "task"]
+GROUP_KEYS = [
+    "dataset", "block", "variant", "tier", "mode", "protocol", "residual_source", "backbone",
+    "split", "metric", "task",
+]
 
 
 def consolidate(experiment: str) -> tuple[Path, Path]:

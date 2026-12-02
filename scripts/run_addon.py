@@ -1,17 +1,8 @@
 #!/usr/bin/env python
-"""Add-on experiment: does the GRiC corrector raise a *given* GNN's accuracy WITHOUT
-out-of-fold cross-fitting, i.e. used as a pure post-hoc add-on on a frozen backbone?
+"""Score in-sample GRiC on cached, train-only backbones (Supplementary Table S4).
 
-Per (dataset, seed, backbone) we reuse the committed per-backbone caches (which store both
-the out-of-fold prediction `oof` and the all-data final prediction `fin`) and score three
-variants on the fixed test split, fixed lambda=3000:
-  gnn_only        : the backbone alone (fin)
-  recap_oof       : GRiC with the out-of-fold residual target  y - oof   (the convention)
-  recap_insample  : GRiC with the in-sample residual target    y - fin   (NO cross-fitting)
-
-If recap_insample also beats gnn_only across backbones, the corrector works as a drop-in
-add-on with no OOF machinery -- the claim for the add-on subsection. CPU only, resumable
-(one CSV per dataset,seed). No GNN is retrained.
+Build the chosen backbones with --fit-on train. Use --with-oof when building
+and scoring the caches to also evaluate the cross-fitting control.
 """
 
 from __future__ import annotations
@@ -20,84 +11,69 @@ import os
 
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 
+import argparse
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import numpy as np  # noqa: E402
-import pandas as pd  # noqa: E402
+import numpy as np
 
-from recap.correction.residual import apply_additive, residual_target, ridge_corrector  # noqa: E402
-from recap.data.datasets import ADMET_DATASETS, parse_seeds  # noqa: E402
-from recap.data.loaders import load_features, load_gnn_cache, load_labels, load_split, metric_and_task  # noqa: E402
-from recap.eval.metrics import score_all, score_metric  # noqa: E402
-from recap.paths import RESULTS_ROOT  # noqa: E402
-from recap.preprocess.manual import preprocess_manual  # noqa: E402
-from recap.util.progress import ProgressReporter  # noqa: E402
+from _experiment_shards import run_shards
+from recap.correction import GRiC
+from recap.data.datasets import parse_datasets, parse_seeds
+from recap.data.loaders import load_features, load_gnn_cache, load_labels, load_split, metric_and_task
+from recap.eval.metrics import score_all, score_metric
+from recap.paths import RESULTS_ROOT
 
-LAM, BETA, CLIP = 3000.0, 1.0, 1e-6
 BACKBONES = ("gcn", "gin", "gat", "sage", "gcn_wide", "attentivefp", "dmpnn", "gine_deep", "attentivefp_deep")
 
 
-def run_one(dataset: str, seed: int, block: str = "all") -> list[dict]:
+def run_one(dataset: str, seed: int, block: str = "all", *, backbones=BACKBONES, with_oof=False) -> list[dict]:
     split = load_split(dataset, seed)
     labels = load_labels(dataset, split)
     metric, task = metric_and_task(dataset)
-    tr = split["split"].to_numpy() == "train"
-    te = split["split"].to_numpy() == "test"
-    manual = preprocess_manual(load_features(block, dataset, split)[0], tr)
-    y = labels.astype(np.float64)
-
+    fit = split["split"].eq("train").to_numpy()
+    test = split["split"].eq("test").to_numpy()
+    features = load_features(block, dataset, split)[0]
     rows: list[dict] = []
-    for bb in BACKBONES:
-        try:
-            _h, oof, fin = load_gnn_cache(bb, dataset, seed, split)
-        except FileNotFoundError:
-            continue
+    for backbone in backbones:
+        _, oof, frozen = load_gnn_cache(backbone, dataset, seed, split, require_oof=with_oof, fit_on="train")
+        base = frozen[test]
         if task == "classification":
-            oof, fin = np.clip(oof, CLIP, 1 - CLIP), np.clip(fin, CLIP, 1 - CLIP)
-        resid_oof = residual_target(y[tr], oof[tr])   # convention: out-of-fold residual
-        resid_ins = residual_target(y[tr], fin[tr])   # no cross-fitting: in-sample residual
-        recap_oof = apply_additive(fin, ridge_corrector(manual, tr, resid_oof, LAM, seed + 101)[1], BETA, task)
-        recap_ins = apply_additive(fin, ridge_corrector(manual, tr, resid_ins, LAM, seed + 101)[1], BETA, task)
-        for name, pred in (("gnn_only", fin), ("recap_oof", recap_oof), ("recap_insample", recap_ins)):
+            base = np.clip(base, 1e-6, 1 - 1e-6)
+        predictions = {"gnn_only": base}
+        targets = {"recap_insample": frozen}
+        if with_oof:
+            targets["recap_oof"] = oof
+        for name, scores in targets.items():
+            model = GRiC(task).fit(features[fit], labels[fit], scores[fit])
+            predictions[name] = model.predict(features[test], base)
+        for name, prediction in predictions.items():
             rows.append({
-                "dataset": dataset, "seed": seed, "backbone": bb, "variant": name,
+                "dataset": dataset, "seed": seed, "backbone": backbone, "variant": name,
                 "split": "test", "metric": metric, "task": task,
-                "value": float(score_metric(labels[te], pred[te], metric)),
-                **score_all(labels[te], pred[te], task),
+                "value": float(score_metric(labels[test], prediction, metric)),
+                **score_all(labels[test], prediction, task),
             })
     return rows
 
 
 def main() -> int:
-    import argparse
-
-    p = argparse.ArgumentParser()
+    p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--datasets", default="all")
     p.add_argument("--seeds", default="0:5")
-    p.add_argument("--out-name", default="addon")
+    p.add_argument("--backbones", nargs="+", choices=BACKBONES, default=BACKBONES)
+    p.add_argument("--with-oof", action="store_true")
+    p.add_argument("--out-name", help="Defaults to addon_is or addon_is_oof under RECAP_RESULTS_ROOT")
     args = p.parse_args()
-    datasets = list(ADMET_DATASETS) if args.datasets == "all" else [d for d in args.datasets.split(",") if d]
-    seeds = parse_seeds(args.seeds)
 
-    out_dir = RESULTS_ROOT / args.out_name
-    out_dir.mkdir(parents=True, exist_ok=True)
-    units = [(d, s) for d in datasets for s in seeds]
-    done0 = sum((out_dir / f"{d}_seed{s:03d}.csv").exists() for d, s in units)
-    progress = ProgressReporter(total=len(units), label=args.out_name, done=done0,
-                                heartbeat_path=out_dir / ".progress.json")
-    for dataset, seed in units:
-        out = out_dir / f"{dataset}_seed{seed:03d}.csv"
-        if out.exists():
-            continue
-        try:
-            pd.DataFrame(run_one(dataset, seed)).to_csv(out, index=False)
-            progress.tick(f"{dataset}_seed{seed:03d}", ok=True)
-        except Exception as exc:  # noqa: BLE001
-            progress.tick(f"{dataset}_seed{seed:03d}: {exc}", ok=False)
-    progress.finish()
+    directory = RESULTS_ROOT / (args.out_name or ("addon_is_oof" if args.with_oof else "addon_is"))
+    settings = {"experiment": "train_only_addon", "with_oof": args.with_oof, "backbones": sorted(set(args.backbones))}
+    run_shards(
+        directory, parse_datasets(args.datasets), parse_seeds(args.seeds), settings,
+        lambda dataset, seed: run_one(dataset, seed, backbones=settings["backbones"], with_oof=args.with_oof),
+    )
     return 0
 
 

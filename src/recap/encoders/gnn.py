@@ -1,9 +1,7 @@
-"""Deterministic GNN encoders + caching (workspace-internal).
+"""GNN encoders and frozen-score caches.
 
-Trains a small GNN per (dataset, seed) and caches three artifacts: the pooled
-embedding h, the final prediction, and a 3-fold out-of-fold prediction (the
-residual-target source). Determinism is enforced — run with
-CUBLAS_WORKSPACE_CONFIG=:4096:8 — so caches reproduce bit-for-bit.
+By default one fit per (dataset, seed) supplies the embeddings and GNN scores.
+Fold scores for the OOF control and stacking can be added to the same cache.
 
 The primary backbone is a 2-layer GCN; the other architectures are used only for
 the backbone-robustness analysis (RQ5).
@@ -17,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from filelock import FileLock
 from rdkit import Chem
 from sklearn.model_selection import GroupKFold, KFold, StratifiedKFold
 from torch import nn
@@ -26,7 +25,7 @@ from torch_geometric.nn import GATConv, GCNConv, GINConv, SAGEConv, global_mean_
 from torch_geometric.nn.models import AttentiveFP
 
 from recap.data.datasets import metric_for
-from recap.data.loaders import load_labels, load_split
+from recap.data.loaders import check_cache_rows, load_labels, load_split
 from recap.eval.metrics import task_from_metric
 from recap.paths import GNN_CACHE_ROOT
 
@@ -51,6 +50,8 @@ class GnnConfig:
     fit_on: str = "train"  # "train" | "trainval" (TDC-style refit on train+valid)
     early_stop: bool = False  # monitor a held-out set, restore best weights (strong-backbone training)
     patience: int = 20
+    with_oof: bool = False  # additional fold GNNs for the OOF control or stacking
+    archived_training_order: bool = False  # reproduce the historical fold-first RNG sequence
 
 
 # --- model ------------------------------------------------------------------
@@ -281,58 +282,95 @@ def _embed(model, graphs, indices, config: GnnConfig) -> np.ndarray:
 
 
 def prepare_gnn_cache(config: GnnConfig) -> Path:
+    """Build a final-model cache, optionally adding fold scores to the same frozen GNN."""
+    if config.fit_on not in ("train", "trainval"):
+        raise ValueError("fit_on must be 'train' or 'trainval'")
+    out_dir = GNN_CACHE_ROOT / config.cache_version
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / f"{config.dataset}_seed{config.seed:03d}.npz"
+    with FileLock(str(path) + ".lock"):
+        _prepare_locked(config, path)
+    return path
+
+
+def _prepare_locked(config: GnnConfig, path: Path):
+    split_df = load_split(config.dataset, config.seed)
+    settings = ("architecture", "hidden_dim", "epochs", "batch_size", "lr", "n_layers", "n_timesteps")
+    with_oof = config.with_oof or config.archived_training_order
+    payload = {}
+    if path.exists():
+        with np.load(path, allow_pickle=False) as cache:
+            check_cache_rows(cache, split_df, config.fit_on)
+            for key in settings:
+                if key in cache and cache[key].item() != getattr(config, key):
+                    raise ValueError(f"Existing GNN cache differs in {key}; use a distinct --cache-version")
+            if ("archived_training_order" in cache
+                    and cache["archived_training_order"].item() != config.archived_training_order):
+                raise ValueError("Existing GNN cache has a different training order; use a distinct --cache-version")
+            if with_oof and "oof_pred" in cache:
+                released_mode = "scaffold" if config.cache_version.endswith("_scaffold_oof") else "random"
+                for key, released_value in (("oof_folds", 3), ("oof_fold_mode", released_mode)):
+                    value = cache[key].item() if key in cache else released_value
+                    if value != getattr(config, key):
+                        raise ValueError(f"Existing GNN cache differs in {key}; use a distinct --cache-version")
+            if not with_oof or "oof_pred" in cache:
+                return
+            payload = {key: cache[key] for key in cache.files}
+
     torch.manual_seed(config.seed)
     np.random.seed(config.seed)
     torch.use_deterministic_algorithms(True, warn_only=True)
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
 
-    split_df = load_split(config.dataset, config.seed)
     labels = load_labels(config.dataset, split_df)
     metric = metric_for(config.dataset)
     task = task_from_metric(metric)
     graphs = [_mol_to_graph(s, y) for s, y in zip(split_df["drug"], labels)]
-
     fit_splits = ("train", "valid") if config.fit_on == "trainval" else ("train",)
-    train_idx = np.flatnonzero(np.isin(split_df["split"].to_numpy(), fit_splits))
-    oof_pred = np.full(labels.shape[0], np.nan, dtype=np.float32)
-    oof_splits = _oof_splits(config, split_df, labels, train_idx, task)
-    # Wall-clock of the full GNN pipeline (OOF folds + final fit/infer). This is the
-    # one-time backbone cost shared by every readout/fusion built on this cache, so
-    # the per-method fit_seconds stay attributable (GRiC's efficiency claim is about
-    # the readout, not avoiding GNN training).
-    t_train = time.perf_counter()
-    for fold_train_pos, fold_holdout_pos in oof_splits:
-        model = _fit_model(graphs, train_idx[fold_train_pos], config, task)
-        oof_pred[train_idx[fold_holdout_pos]] = _predict(model, graphs, train_idx[fold_holdout_pos], config, task)
+    train_idx = np.flatnonzero(split_df["split"].isin(fit_splits))
+    start = time.perf_counter()
+    if config.archived_training_order:
+        oof = _fold_scores(config, split_df, graphs, labels, train_idx, task)
+    if not payload:
+        final_model = _fit_model(graphs, train_idx, config, task)
+        indices = np.arange(len(graphs))
+        payload = {
+            "pred": _predict(final_model, graphs, indices, config, task),
+            "h": _embed(final_model, graphs, indices, config),
+            "y": labels.astype(np.float32),
+            "split": split_df["split"].to_numpy(dtype=str),
+            "source": split_df["source"].to_numpy(dtype=str),
+            "source_row_id": split_df["source_row_id"].to_numpy(dtype=np.int64),
+            "drug": split_df["drug"].to_numpy(dtype=str),
+            "dataset": [config.dataset], "seed": [config.seed], "fit_on": [config.fit_on],
+            "metric": [metric], "task": [task], "train_seconds": [0.0],
+            "archived_training_order": [config.archived_training_order],
+            **{key: [getattr(config, key)] for key in settings},
+        }
+    if with_oof:
+        if not config.archived_training_order:
+            # Fold scores are identical whether requested now or added on a later run.
+            torch.manual_seed(config.seed)
+            np.random.seed(config.seed)
+            oof = _fold_scores(config, split_df, graphs, labels, train_idx, task)
+        payload.update(oof_pred=oof, oof_folds=[config.oof_folds], oof_fold_mode=[config.oof_fold_mode])
+    payload["train_seconds"] = np.asarray(payload["train_seconds"]) + (time.perf_counter() - start)
+    tmp_path = path.with_suffix(".npz.tmp")
+    try:
+        with tmp_path.open("wb") as out:
+            np.savez_compressed(out, **payload)
+        tmp_path.replace(path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
-    final_model = _fit_model(graphs, train_idx, config, task)
-    pred = _predict(final_model, graphs, np.arange(len(graphs)), config, task)
-    embeddings = _embed(final_model, graphs, np.arange(len(graphs)), config)
-    train_seconds = float(time.perf_counter() - t_train)
 
-    out_dir = GNN_CACHE_ROOT / config.cache_version
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / f"{config.dataset}_seed{config.seed:03d}.npz"
-    tmp = out_path.with_suffix(".npz.tmp")
-    with tmp.open("wb") as handle:
-        np.savez_compressed(
-            handle,
-            h=embeddings.astype(np.float32), pred=pred.astype(np.float32),
-            oof_pred=oof_pred.astype(np.float32), y=labels.astype(np.float32),
-            split=np.asarray(split_df["split"].astype(str), dtype=str),
-            source=np.asarray(split_df["source"].astype(str), dtype=str),
-            source_row_id=split_df["source_row_id"].to_numpy(dtype=np.int64),
-            drug=np.asarray(split_df["drug"].astype(str), dtype=str),
-            dataset=np.asarray([config.dataset], dtype=str),
-            seed=np.asarray([config.seed], dtype=np.int64),
-            metric=np.asarray([metric], dtype=str), task=np.asarray([task], dtype=str),
-            architecture=np.asarray([config.architecture.lower()], dtype=str),
-            train_seconds=np.asarray([train_seconds], dtype=np.float64),
-            fit_on=np.asarray([config.fit_on], dtype=str),
-        )
-    tmp.replace(out_path)
-    return out_path
+def _fold_scores(config, split_df, graphs, labels, train_idx, task):
+    oof = np.full(len(labels), np.nan, dtype=np.float32)
+    for train_pos, hold_pos in _oof_splits(config, split_df, labels, train_idx, task):
+        fold_model = _fit_model(graphs, train_idx[train_pos], config, task)
+        oof[train_idx[hold_pos]] = _predict(fold_model, graphs, train_idx[hold_pos], config, task)
+    return oof
 
 
 def _oof_splits(config: GnnConfig, split_df, labels, train_idx, task):
