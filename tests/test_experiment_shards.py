@@ -1,16 +1,20 @@
+"""Tests for resumable experiment shard execution and consolidation."""
+
+from __future__ import annotations
+
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
 
-def test_resume_only_with_same_residual_source(tmp_path, monkeypatch):
+def test_resume_only_with_same_residual_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
     from _experiment_shards import run_shards
 
-    calls = []
+    calls: list[tuple[str, int]] = []
 
-    def run(dataset, seed):
+    def run(dataset: str, seed: int) -> list[dict[str, object]]:
         calls.append((dataset, seed))
         return [{"dataset": dataset, "seed": seed, "value": 0.6}]
 
@@ -24,11 +28,13 @@ def test_resume_only_with_same_residual_source(tmp_path, monkeypatch):
     assert pd.read_csv(tmp_path / "dili_seed001.csv")["value"].item() == 0.6
 
 
-def test_consolidate_keeps_residual_source_and_protocol_separate(tmp_path, monkeypatch):
+def test_consolidate_keeps_residual_source_and_protocol_separate(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
-    import consolidate
+    from _experiment_shards import consolidate_shards
 
-    monkeypatch.setattr(consolidate, "RESULTS_ROOT", tmp_path)
     directory = tmp_path / "comparisons"
     directory.mkdir()
     rows = [
@@ -36,6 +42,6 @@ def test_consolidate_keeps_residual_source_and_protocol_separate(tmp_path, monke
         for source, pool, value in [("is", "train", 0.1), ("is", "trainval", 0.2), ("oof", "trainval", 0.3)]
     ]
     pd.DataFrame(rows).to_csv(directory / "dili_seed001.csv", index=False)
-    _, summary_path = consolidate.consolidate("comparisons")
+    _, summary_path = consolidate_shards("comparisons", results_root=tmp_path)
     summary = pd.read_csv(summary_path).set_index(["residual_source", "protocol"])
     assert summary["mean"].to_dict() == {("is", "train"): 0.1, ("is", "trainval"): 0.2, ("oof", "trainval"): 0.3}

@@ -1,5 +1,7 @@
-# Public release tree. Manuscripts (writing*), review workspaces, data, caches,
-# generated results, weights, private configuration and build outputs stay local.
+# Public open-source release allowlist.
+# Manuscript drafts (writing_progress/, paper/), internal review workspaces (Revision/),
+# downloaded datasets (data/), caches (cache/), and generated outputs (results/) stay local
+# and are NEVER staged or committed.
 /*
 !/.gitignore
 !/LICENSE
@@ -9,9 +11,14 @@
 !/src/
 !/tests/
 !/scripts/
+!/reproduce/
 
-# Only package and test source belongs in these directories.
+# Public library packages: `gric` (primary public API) and `recap` (core engine / v1.0 compat).
 /src/*
+!/src/gric/
+/src/gric/**
+!/src/gric/**/
+!/src/gric/**/*.py
 !/src/recap/
 /src/recap/**
 !/src/recap/**/
@@ -24,51 +31,39 @@
 !/src/recap/experiments/mechanism.py
 !/src/recap/experiments/robustness.py
 !/src/recap/experiments/valtuned.py
+
+# Unit and CLI integration tests.
 /tests/*
 !/tests/*.py
 
-# The paper's experiment entry points. All other scripts remain local.
+# Paper-aligned experiment reproduction scripts (1:1 mapped to Tables and Figures).
 /scripts/*
 !/scripts/README.md
-!/scripts/prepare_data.py
-!/scripts/build_gnn_cache.py
-!/scripts/consolidate.py
 !/scripts/_experiment_shards.py
-!/scripts/run_primary.py
-!/scripts/run_trainval.py
-!/scripts/run_cotrain.py
-!/scripts/run_ablations.py
-!/scripts/run_addon.py
-!/scripts/run_strong_addon.py
-!/scripts/run_corrector_probe.py
-!/scripts/run_corrector_weights.py
-!/scripts/run_decomp_recovery.py
-!/scripts/run_epoch_sweep.py
-!/scripts/run_hpo.py
-!/scripts/run_k_sensitivity.py
-!/scripts/run_mechanism.py
-!/scripts/run_robustness.py
-!/scripts/Revision_backbone_checks.py
-!/scripts/Revision_checkpoint_fit.py
-!/scripts/Revision_checkpoint_width.py
-!/scripts/Revision_classification_diagnostics.py
-!/scripts/Revision_correction_diagnostics.py
-!/scripts/Revision_dataset_distributions.py
-!/scripts/Revision_direction_controls.py
-!/scripts/Revision_external_classification.py
-!/scripts/Revision_external_common.py
-!/scripts/Revision_external_regression.py
-!/scripts/Revision_fitting_size.py
-!/scripts/Revision_joint_inputs.py
-!/scripts/Revision_leaderboard.py
-!/scripts/Revision_log_target.py
-!/scripts/Revision_matched.py
-!/scripts/Revision_primary_ranks.py
-!/scripts/Revision_readout_controls.py
-!/scripts/Revision_solver.py
-!/scripts/Revision_summarize.py
-!/scripts/Revision_train_fh.py
-!/scripts/Revision_train_grover.py
+!/scripts/_external_datasets.py
+!/scripts/prepare_tdc_data.py
+!/scripts/train_gnn_cache.py
+!/scripts/reproduce_tab2_primary_benchmark.py
+!/scripts/reproduce_tab3_matched_and_penalties.py
+!/scripts/reproduce_fig4_fig5_fwl_and_size.py
+!/scripts/reproduce_tab4_direction_and_features.py
+!/scripts/reproduce_fig6_tabS5_unseen_calibration.py
+!/scripts/reproduce_tabS18_expansionrx.py
+!/scripts/reproduce_tab5_admetai.py
+!/scripts/reproduce_tab6_backbones_and_fhgnn.py
+!/scripts/reproduce_tab7_fig7_external_chemberta.py
+!/scripts/reproduce_fig8_oof_ablation_and_solver.py
+!/scripts/reproduce_fig9_fig10_boundaries_leaderboard.py
+
+# Self-contained CPU scoring replay runner and SHA-256-sealed scoring modules.
+/reproduce/*
+!/reproduce/README.md
+!/reproduce/requirements.txt
+!/reproduce/*.py
+!/reproduce/engines/
+/reproduce/engines/*
+!/reproduce/engines/*.py
+!/reproduce/engines/EXPANSIONRX_PROTOCOL.md
 
 __pycache__/
 *.py[cod]
