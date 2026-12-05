@@ -1,6 +1,6 @@
 # GRiC Frozen-Prediction Replay Guide
 
-`reproduce/run.py` provides a fast, CPU-only scoring replay interface from SHA-256-verified frozen prediction bundles (~267 MB total) without retraining neural networks. For full training from raw data and complete Table/Figure reproduction scripts, see [`../scripts/README.md`](../scripts/README.md).
+`reproduce/run.py` provides a fast, CPU-only scoring replay interface from SHA-256-verified frozen prediction bundles (~270 MB total across five study blocks) without retraining neural networks. For full training from raw data and complete Table/Figure reproduction scripts across all manuscript displays, see [`../scripts/README.md`](../scripts/README.md).
 
 - **Zenodo Concept DOI (release series):** [`10.5281/zenodo.21169165`](https://doi.org/10.5281/zenodo.21169165) (initial `v1.0.1` archive: [`10.5281/zenodo.21237014`](https://zenodo.org/records/21237014))
 
@@ -18,14 +18,15 @@ OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 python reproduce/run.py score all \
     --input /path/to/frozen-inputs --output /path/to/replayed-csv
 ```
 
-Pass an individual study name (`tdc`, `external`, `grover`, or `expansionrx`) instead of `all` to replay a single study.
+Pass an individual study name (`tdc`, `external`, `grover`, `expansionrx`, or `chemberta`) instead of `all` to replay a single study.
 
 | Study | Frozen Bundles | Replayed CSV Outputs |
 | :--- | ---: | :--- |
-| `tdc` | 110 GCN + 110 D-MPNN | Seed-level primary metrics, endpoint means/SDs, validation-selected weighted-average controls, and 66 paired canonical-molecule cluster-bootstrap 95% CIs (`Table 3`, `Table S3`). |
-| `external` | 55 Biogen + ASAP | Seed-level MAE, MSE, and Spearman $\rho$ across all 11 external assays before and after removing canonical TDC matches (`Table 7`). |
-| `grover` | 60 correction + 60 coefficient | IS/OOF correction contrasts, validation weight selection, coefficient controls, and five-seed wall-clock training times (`recorded_training_times.csv`, Section 3.5). |
-| `expansionrx` | 90 assay–backbone–seed | Assay coverage, cell scores, original 168-row `macro_effects.csv`, extended 186-row `macro_effects_s18.csv` (including `gric_vs_feature`), and `table_s18_summary.csv` reproducing every cell of **`Table S18`**. |
+| `tdc` | 110 GCN + 110 D-MPNN | Seed-level primary pure-IS and OOF metrics (`scores.csv`, `endpoint_summary.csv`), paired canonical-molecule cluster-bootstrap 95% CIs (`gcn_paired_intervals.csv`), and direct **`Table 3`** / **`Table S3`** intervals (`table_s3_summary.csv`) for `GRiC (IS)` vs. `Frozen GCN`, `Feature-only`, `Equal averaging`, `Concat`, and `Stacking (IS)`. |
+| `external` | 55 Biogen + ASAP | Seed-level MAE, MSE, and Spearman $\rho$ across all 11 external assays before and after removing canonical TDC matches, plus `table7_summary.csv` reproducing every cell of **`Table 7`** (pure-IS `GRiC` mean MAE `0.4161`, ASAP HLM `0.4050`). |
+| `grover` | 60 correction + 60 coefficient | IS/OOF correction contrasts, validation weight selection, coefficient controls, and five-seed wall-clock training times (`recorded_training_times.csv`, **`Table S26`**, Sections 3.4–3.5). |
+| `expansionrx` | 90 assay–backbone–seed | Assay coverage, cell scores, original 168-row `macro_effects.csv`, extended 186-row `macro_effects_s18.csv` (including `gric_vs_feature`), and `table_s18_summary.csv` reproducing every cell of **`Table S18`** (including `Joint [h; m]: gamma=1 vs. Concat (gamma=0)`). |
+| `chemberta` | 110 TDC + 55 external + 9 temporal | Seed-level metrics and 1,000-resample canonical-molecule cluster-bootstrap 95% CIs across all 22 TDC endpoints (`tdc_chemberta_seeds.csv`, `table_s19_tdc_chemberta_intervals.csv`, `tdc_chemberta_logit_intervals.csv` for **`Table 8`** and **`Table S19`**), all 11 external Biogen/ASAP assays (`ext_chemberta_seeds.csv`, `table_s14_ext_chemberta_intervals.csv` for **`Table S14`** and **`Table S25`**), and scarce unique-molecule temporal adaptation across 9 OpenADMET-ExpansionRx assays (`temporal_chemberta_assays.csv`, `temporal_chemberta_macro.csv` for **`Table S20`**). |
 
 ### Self-Contained Vendored Scoring Engines
 
@@ -56,7 +57,7 @@ OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 python scripts/reproduce_tabS18_expansi
 
 ## 2. Stage Frozen Bundles (Author Packaging Utility)
 
-For authors packaging retained run directories into the ~267 MB Zenodo replay archive:
+For authors packaging retained run directories into the ~270 MB Zenodo replay archive:
 
 ```bash
 python reproduce/run.py snapshot all --output /path/to/frozen-inputs

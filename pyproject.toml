@@ -5,11 +5,14 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "gric"
 version = "1.1.0"
-description = "GRiC: post-hoc in-sample residual correction of frozen molecular predictors for ADMET prediction"
+description = "GRiC: post-hoc residual correction of frozen molecular predictors and its operating regimes in ADMET prediction"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.11"
 dependencies = ["numpy>=1.26,<2", "scipy>=1.11", "scikit-learn>=1.8"]
+
+[project.optional-dependencies]
+chem = ["rdkit>=2022.9.5"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

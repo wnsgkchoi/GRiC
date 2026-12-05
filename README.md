@@ -1,4 +1,4 @@
-# GRiC: Post-Hoc In-Sample Residual Correction of Frozen Molecular Predictors
+# GRiC: Post-Hoc Residual Correction of Frozen Molecular Predictors and Its Operating Regimes in ADMET Prediction
 
 [![Release series DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21169165.svg)](https://doi.org/10.5281/zenodo.21169165)
 [![MIT license](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -13,10 +13,16 @@ GRiC requires neither upstream retraining, internal hidden embeddings, nor per-e
 
 ## Installation
 
-Install the lightweight core corrector package (`numpy`, `scipy`, `scikit-learn`):
+Install the lightweight core corrector package (`numpy`, `scipy`, `scikit-learn` — `import gric` requires neither RDKit nor PyTorch):
 
 ```bash
 python3.11 -m pip install -e .
+```
+
+To include RDKit descriptor extraction (`compute_molecular_features`):
+
+```bash
+python3.11 -m pip install -e ".[chem]"
 ```
 
 To run the full molecular featurization, GNN, ADMET-AI, and ChemBERTa benchmark suite:
@@ -49,8 +55,9 @@ X_test = compute_molecular_features(smiles_test)
 corrector = GRiC(task="regression").fit(X_fit, y_fit, p_fit)
 y_pred = corrector.predict(X_test, p_test)
 
-# 3. Semi-penalized joint slope + descriptor ridge (Free-gamma or clipped gamma in [0, 1])
+# 3. Joint slope + descriptor ridge (Free-gamma, clipped [0, 1], or Shrink-gamma toward 1)
 free_corrector = FreeSlopeGRiC(task="regression", clip_gamma=(0.0, 1.0)).fit(X_fit, y_fit, p_fit)
+shrink_corrector = FreeSlopeGRiC(task="regression", slope_penalty=30.0).fit(X_fit, y_fit, p_fit)
 y_pred_free = free_corrector.predict(X_test, p_test)
 
 # 4. Calibrated binary probabilities without boundary clipping (L2-penalized BCE logit offset)
@@ -82,7 +89,7 @@ Data, GNN caches, and generated results default to local `data/`, `cache/`, and 
 
 ## Reproducing Manuscript Tables and Figures
 
-- **Fast CPU replay from frozen prediction archives (~267 MB):** See [`reproduce/README.md`](reproduce/README.md) (`python reproduce/run.py score all --input /path/to/frozen-inputs --output results/replayed`).
+- **Fast CPU replay from frozen prediction archives (~270 MB, covering `tdc`, `external`, `grover`, `expansionrx`, and `chemberta`):** See [`reproduce/README.md`](reproduce/README.md) (`python reproduce/run.py score all --input /path/to/frozen-inputs --output results/replayed`).
 - **Full end-to-end training & experiment scripts mapped to every Table and Figure:** See [`scripts/README.md`](scripts/README.md).
 
 ### Minimal Single-Endpoint Example (TDC DILI, Seed 1 on CPU)

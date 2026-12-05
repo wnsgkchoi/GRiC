@@ -67,6 +67,17 @@ def test_free_slope_and_clipped_gamma_corrector() -> None:
     clip_est = FreeSlopeGRiC(task="regression", alpha=100.0, clip_gamma=(0.5, 1.0)).fit(x, y, p_overscaled)
     assert clip_est.gamma_ == pytest.approx(0.5)
 
+    shrink_est = FreeSlopeGRiC(
+        task="regression", alpha=100.0, slope_penalty=30.0, preprocess=False
+    ).fit(x, y, p_overscaled)
+    free_raw = FreeSlopeGRiC(task="regression", alpha=100.0, preprocess=False).fit(x, y, p_overscaled)
+    assert free_raw.gamma_ < shrink_est.gamma_ < 1.0
+    p_std = (p_overscaled - p_overscaled.mean()) / p_overscaled.std()
+    scale = np.sqrt(100.0 / 30.0)
+    aug = np.column_stack([x, scale * p_std])
+    ref_pred = p_overscaled + Ridge(alpha=100.0).fit(aug, y - p_overscaled).predict(aug)
+    np.testing.assert_allclose(shrink_est.predict(x, p_overscaled), ref_pred, rtol=1e-5, atol=1e-5)
+
 
 def test_logit_offset_gric_produces_strictly_bounded_probabilities() -> None:
     rng = np.random.default_rng(11)
@@ -98,3 +109,17 @@ def test_compute_molecular_features_five_families() -> None:
     assert feats.dtype == np.float32
     with pytest.raises(ValueError, match="Invalid SMILES"):
         compute_molecular_features(["not_a_smiles"])
+
+
+def test_lightweight_import_without_rdkit_or_torch() -> None:
+    import subprocess
+    import sys
+
+    code = (
+        "import sys; sys.modules['rdkit'] = None; sys.modules['torch'] = None; "
+        "import numpy as np; from gric import GRiC, FreeSlopeGRiC, LogitOffsetGRiC, fwl_decomposition; "
+        "rng = np.random.default_rng(0); x = rng.normal(size=(20, 8)); y = rng.normal(size=20); p = 0.5 * y; "
+        "out = GRiC(task='regression').fit(x, y, p).predict(x, p); assert out.shape == (20,)"
+    )
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr

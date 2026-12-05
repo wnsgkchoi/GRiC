@@ -149,14 +149,18 @@ class GRiC(BaseEstimator):
 
 
 class FreeSlopeGRiC(BaseEstimator):
-    """Semi-penalized joint score-and-descriptor ridge readout (``Free-gamma``).
+    """Joint score-and-descriptor ridge readout with optional shrinkage toward ``gamma = 1``.
 
-    Minimizes ``sum_i (y_i - b - gamma * p_i - w^T m_i)^2 + alpha * ||w||_2^2``
-    with ``gamma`` unpenalized (or clipped to ``clip_gamma`` after FWL projection).
+    Minimizes ``sum_i (y_i - b - gamma * p_i - w^T m_i)^2 + slope_penalty * sigma_p^2 * (gamma - 1)^2 + alpha * ||w||_2^2``
+    where ``slope_penalty = 0`` gives unconstrained ``Free-gamma``, ``slope_penalty > 0``
+    shrinks ``gamma`` toward ``1`` while allowing adaptation (``Shrink-gamma``), and
+    optional ``clip_gamma`` bounds ``gamma`` after FWL projection (e.g. ``(0.0, 1.0)``).
 
     Args:
         task: Either ``"regression"`` or ``"classification"``.
         alpha: Sum-loss ridge penalty on descriptor weights ``w``.
+        slope_penalty: Non-negative penalty ``lambda_gamma`` shrinking ``gamma`` toward ``1``
+            on standardized ``p`` (default ``0.0`` for unpenalized ``Free-gamma``).
         clip_gamma: Optional ``(min_gamma, max_gamma)`` bounds (e.g. ``(0.0, 1.0)``).
         clip_eps: Boundary clipping constant for binary probabilities.
         preprocess: Whether to fit :class:`ManualPreprocessor` inside :meth:`fit`.
@@ -166,6 +170,7 @@ class FreeSlopeGRiC(BaseEstimator):
         self,
         task: TaskType = "regression",
         alpha: float = DEFAULT_RIDGE_ALPHA,
+        slope_penalty: float = 0.0,
         clip_gamma: tuple[float, float] | None = None,
         clip_eps: float = PROBABILITY_CLIP_EPS,
         preprocess: bool = True,
@@ -174,8 +179,11 @@ class FreeSlopeGRiC(BaseEstimator):
             raise ValueError("task must be 'regression' or 'classification'.")
         if alpha <= 0.0:
             raise ValueError("alpha must be strictly positive.")
+        if slope_penalty < 0.0:
+            raise ValueError("slope_penalty must be non-negative.")
         self.task = task
         self.alpha = float(alpha)
+        self.slope_penalty = float(slope_penalty)
         self.clip_gamma = clip_gamma
         self.clip_eps = float(clip_eps)
         self.preprocess = bool(preprocess)
@@ -207,8 +215,12 @@ class FreeSlopeGRiC(BaseEstimator):
         sy = y - ry_fit
         sp = p - rp_fit
         pc = p - float(p.mean())
-        denom = float(pc @ sp)
-        gamma = float((pc @ sy) / denom) if denom > 1e-12 else 0.0
+        p_var = float(np.var(p))
+        denom = float(pc @ sp) + self.slope_penalty * p_var
+        if self.slope_penalty > 0.0:
+            gamma = 1.0 + (float(pc @ (sy - sp)) / denom if denom > 1e-12 else 0.0)
+        else:
+            gamma = float((pc @ sy) / denom) if denom > 1e-12 else 0.0
         if self.clip_gamma is not None:
             gamma = float(np.clip(gamma, self.clip_gamma[0], self.clip_gamma[1]))
 

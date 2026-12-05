@@ -10,12 +10,10 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 import numpy as np
-from rdkit import Chem
 
-from recap.features.blocks import FAMILIES, family_fn
 from recap.preprocess.manual import ManualPreprocessor
 
-FEATURE_FAMILIES: tuple[str, ...] = tuple(FAMILIES)
+FEATURE_FAMILIES: tuple[str, ...] = ("ecfp", "maccs", "avalon", "erg", "rdkit2d")
 
 
 def compute_molecular_features(
@@ -33,8 +31,17 @@ def compute_molecular_features(
         Float32 array of shape ``(len(smiles_list), n_descriptors)``.
 
     Raises:
+        ImportError: If ``rdkit`` is not installed in the active environment.
         ValueError: If an unknown family is requested or a SMILES string fails to parse.
     """
+    try:
+        from rdkit import Chem
+        from recap.features.blocks import family_fn
+    except ImportError as exc:
+        raise ImportError(
+            "RDKit is required for compute_molecular_features; install `rdkit` or `pip install 'gric[chem]'`."
+        ) from exc
+
     chosen = tuple(families) if families is not None else FEATURE_FAMILIES
     unknown = set(chosen) - set(FEATURE_FAMILIES)
     if unknown:

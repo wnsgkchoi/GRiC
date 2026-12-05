@@ -4,10 +4,16 @@
 Manuscript coverage:
     - Main Table 7: 20-epoch GCN and matched readouts (Feature-only, Equal averaging,
       Concat, GRiC) across 11 external Biogen and ASAP OpenADMET regression assays.
+    - Main Table 8 & Supplementary Table S19: Fine-tuned ChemBERTa-77M-MTR across all
+      22 TDC ADMET endpoints (pure-IS GRiC, Free-gamma, Clipped-gamma, Shrink-gamma,
+      LogitOffsetGRiC, Equal averaging, and CLS Concat with paired 95% CIs).
     - Main Figure 7a,b & Supplementary Table S14: Fine-tuned ChemBERTa-77M-MTR across
-      all 11 external ADME assays comparing bare ChemBERTa, Feature-only, white-box
-      384-d CLS Concat, Free-gamma, and score-only GRiC.
-    - Supplementary Table S22 & Figure 8d: In-sample versus 3-fold out-of-fold residual
+      all 11 external ADME assays comparing bare ChemBERTa, Feature-only, Equal averaging,
+      white-box 384-d CLS Concat, Free-gamma, Shrink-gamma, and score-only GRiC.
+    - Supplementary Table S20: Temporal-split scarce unique-molecule adaptation
+      (C in {32, 64, 128, full}) of frozen early-campaign ChemBERTa-77M-MTR across nine
+      OpenADMET-ExpansionRx regression assays with 2,000-resample Murcko-scaffold 95% CIs.
+    - Supplementary Table S25 & Figure 8d: In-sample versus 3-fold out-of-fold residual
       contraction on fine-tuned ChemBERTa-77M-MTR.
     - Supplementary Figure S3: Nested fitting-budget subsampling curves (n in {100, 400, full})
       on MoleculeNet BACE, ClinTox, and SIDER classification tasks.
@@ -15,8 +21,11 @@ Manuscript coverage:
 Subcommands:
     gcn-regression      Run 20-epoch GCN + matched readouts across 11 Biogen/ASAP assays (Table 7).
     moleculenet-budgets Run BACE, ClinTox, and SIDER nested budget curves (Figure S3).
-    chemberta           Fine-tune ChemBERTa-77M-MTR and score IS, Free-gamma, Concat, OOF
-                        (Figure 7, Tables S14, S22).
+    chemberta           Fine-tune ChemBERTa-77M-MTR and score IS, Equal-avg, Free-gamma, Shrink-gamma,
+                        Concat, and OOF across 11 external assays (Figure 7, Tables S14, S25).
+    tdc-chemberta       Fine-tune ChemBERTa-77M-MTR across 22 TDC endpoints with paired CIs (Tables 8, S19).
+    temporal-chemberta  Adapt frozen early-campaign ChemBERTa-77M-MTR across scarce unique-molecule
+                        calibration budgets on 9 OpenADMET-ExpansionRx temporal assays (Table S20).
 
 Example:
     python scripts/reproduce_tab7_fig7_external_chemberta.py gcn-regression --device cuda:0
@@ -606,6 +615,41 @@ def run_chemberta_benchmark(
         pred_gric_oof = (p_te + c_oof_t).cpu().numpy()
         pred_fg_t, g_fg = free_gamma_ridge(x_tr, p_tr, y_tr, x_te, p_te)
         pred_fg = pred_fg_t.cpu().numpy()
+        g_clip = float(np.clip(g_fg, 0.0, 1.0))
+        pred_clip = (g_clip * p_te + ridge_dual_primal(x_tr, y_tr - g_clip * p_tr, x_te)).cpu().numpy()
+        rp_tr = ridge_dual_primal(x_tr, p_tr, x_tr)
+        sy_tr = (y_tr - y_tr.mean()) - (ridge_dual_primal(x_tr, y_tr, x_tr) - y_tr.mean())
+        sp_tr = (p_tr - p_tr.mean()) - (rp_tr - p_tr.mean())
+        pc_tr = p_tr - p_tr.mean()
+        denom_sh = float((pc_tr @ sp_tr).item()) + 30.0 * float(torch.var(p_tr, unbiased=False).item())
+        g_sh = 1.0 + (float((pc_tr @ (sy_tr - sp_tr)).item()) / (denom_sh + 1e-12))
+        pred_sh = (g_sh * p_te + ridge_dual_primal(x_tr, y_tr - g_sh * p_tr, x_te)).cpu().numpy()
+        pred_eq = 0.5 * p_test + 0.5 * pred_feat
+
+        pred_dir = output_dir / "preds"
+        pred_dir.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(
+            pred_dir / f"{src}_{aid}_seed{seed:03d}.npz",
+            source=src,
+            assay_id=aid,
+            assay=label,
+            seed=seed,
+            n_fit=len(fit),
+            canon_test=canons[test].astype(str),
+            tdc_overlap_test=(~strict_mask).astype(bool),
+            y_test=y_all[test],
+            p_test=p_test,
+            pred_feat=pred_feat,
+            pred_equal_avg=pred_eq,
+            pred_concat=pred_concat,
+            pred_gric_is=pred_gric_is,
+            pred_free_gamma_is=pred_fg,
+            pred_clipped_gamma_is=pred_clip,
+            pred_shrink_gamma_is=pred_sh,
+            pred_gric_oof=pred_gric_oof,
+            g_free=g_fg,
+            g_sh30=g_sh,
+        )
 
         r_is, r_oof = y_all[fit] - p_fit, y_all[fit] - q_fit
         rms_is, rms_oof = float(np.sqrt(np.mean(r_is**2))), float(np.sqrt(np.mean(r_oof**2)))
@@ -620,9 +664,12 @@ def run_chemberta_benchmark(
         preds = {
             "chemberta": p_test,
             "feature_only": pred_feat,
+            "equal_avg": pred_eq,
             "concat": pred_concat,
             "gric_is": pred_gric_is,
             "free_gamma_is": pred_fg,
+            "clipped_gamma_is": pred_clip,
+            "shrink_gamma_is": pred_sh,
             "gric_oof": pred_gric_oof,
         }
         for subset, keep in (("official", np.ones(len(test), dtype=bool)), ("exclude_tdc_matches", strict_mask)):
@@ -679,11 +726,21 @@ def run_chemberta_benchmark(
             "norm_c_ratio": float(sub[sub["method"] == "gric_is"]["norm_c_ratio"].mean()),
             "gamma_star": float(sub[sub["method"] == "gric_is"]["gamma_star"].mean()),
         }
-        for m_name in ("chemberta", "feature_only", "concat", "gric_is", "free_gamma_is", "gric_oof"):
+        for m_name in (
+            "chemberta",
+            "feature_only",
+            "equal_avg",
+            "concat",
+            "gric_is",
+            "free_gamma_is",
+            "clipped_gamma_is",
+            "shrink_gamma_is",
+            "gric_oof",
+        ):
             rec[f"mae_{m_name}"] = float(sub[sub["method"] == m_name]["mae"].mean())
             rec[f"rmse_{m_name}"] = float(sub[sub["method"] == m_name]["rmse"].mean())
             rec[f"rho_{m_name}"] = float(sub[sub["method"] == m_name]["spearman"].mean())
-        for ref in ("chemberta", "feature_only", "concat", "free_gamma_is", "gric_oof"):
+        for ref in ("chemberta", "feature_only", "equal_avg", "concat", "free_gamma_is", "shrink_gamma_is", "gric_oof"):
             pt, lo, hi = cluster_bootstrap_mae_ci(
                 d["canon"], yt, p_is, np.concatenate(d["preds"][ref])
             )
@@ -694,6 +751,432 @@ def run_chemberta_benchmark(
 
     pd.DataFrame(ci_rows).to_csv(output_dir / "chemberta_summary_ci.csv", index=False)
     print(f"Wrote ChemBERTa results to {output_dir} in {time.time() - t0:.1f}s", flush=True)
+
+
+def run_tdc_chemberta_benchmark(
+    datasets: list[str],
+    seeds: list[int],
+    model_id: str,
+    output_dir: Path,
+    device_name: str,
+) -> None:
+    """Fine-tune ChemBERTa-77M-MTR across 22 TDC ADMET endpoints and evaluate Stage-2 readouts."""
+    from transformers import AutoConfig, AutoModel, AutoTokenizer
+
+    from gric import FreeSlopeGRiC, GRiC, LogitOffsetGRiC, PROBABILITY_CLIP_EPS, closed_form_ridge
+    from recap.correction.residual import apply_additive
+    from recap.data.loaders import load_features, load_labels, load_split, metric_and_task
+    from recap.eval.metrics import score_all, score_metric
+    from recap.preprocess.manual import preprocess_manual
+
+    device = torch.device(device_name)
+    use_bf16 = device.type == "cuda" and torch.cuda.is_bf16_supported()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    tok = AutoTokenizer.from_pretrained(model_id)
+    base_cfg = AutoConfig.from_pretrained(model_id)
+    base_model = AutoModel.from_pretrained(model_id)
+    base_sd = {k: v.cpu().clone() for k, v in base_model.state_dict().items()}
+    del base_model
+
+    class _Head(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.enc = AutoModel.from_config(base_cfg)
+            self.enc.load_state_dict(base_sd, strict=True)
+            self.head = nn.Linear(base_cfg.hidden_size, 1)
+
+        def forward(self, x_ids: torch.Tensor, x_msk: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+            h_cls = self.enc(input_ids=x_ids, attention_mask=x_msk).last_hidden_state[:, 0, :]
+            return self.head(h_cls).squeeze(-1), h_cls
+
+    rows: list[dict[str, object]] = []
+    for ds_i, ds in enumerate(datasets):
+        metric, task = metric_and_task(ds)
+        clf = task == "classification"
+        for seed in seeds:
+            sp = load_split(ds, seed).sort_values(["source", "source_row_id"]).reset_index(drop=True)
+            y_all = load_labels(ds, sp).astype(np.float64)
+            fit_mask = sp["split"].isin(["train", "valid"]).to_numpy()
+            te_mask = ~fit_mask
+            fit_idx = np.flatnonzero(fit_mask)
+            te_idx = np.flatnonzero(te_mask)
+
+            enc = tok(sp["drug"].astype(str).tolist(), padding=True, truncation=True, max_length=256, return_tensors="pt")
+            ids_t = enc["input_ids"].to(device)
+            msk_t = enc["attention_mask"].to(device)
+            lens_t = msk_t.sum(dim=1)
+
+            torch.manual_seed(1000 * seed + ds_i)
+            if device.type == "cuda":
+                torch.cuda.manual_seed_all(1000 * seed + ds_i)
+            y_tr_np = y_all[fit_idx]
+            y_mu = 0.0 if clf else float(y_tr_np.mean())
+            y_sd = 1.0 if clf else max(float(y_tr_np.std()), 1e-12)
+            y_tgt = torch.tensor(y_tr_np if clf else (y_tr_np - y_mu) / y_sd, dtype=torch.float32, device=device)
+            loss_fn: nn.Module = nn.BCEWithLogitsLoss() if clf else nn.MSELoss()
+
+            mdl = _Head().to(device)
+            opt = torch.optim.AdamW(mdl.parameters(), lr=1e-4, weight_decay=1e-2, fused=(device.type == "cuda"))
+            tr_t = torch.tensor(fit_idx, dtype=torch.long, device=device)
+            gen = torch.Generator(device=device).manual_seed(1000 * seed + ds_i)
+            mdl.train()
+            for _ in range(20):
+                perm = torch.randperm(len(fit_idx), generator=gen, device=device)
+                for s in range(0, len(fit_idx), 64):
+                    b = perm[s : s + 64]
+                    idx = tr_t[b]
+                    max_l = max(int(lens_t[idx].max().item()), 2)
+                    opt.zero_grad(set_to_none=True)
+                    if use_bf16:
+                        with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                            out, _ = mdl(ids_t[idx, :max_l], msk_t[idx, :max_l])
+                            loss = loss_fn(out.float(), y_tgt[b])
+                    else:
+                        out, _ = mdl(ids_t[idx, :max_l], msk_t[idx, :max_l])
+                        loss = loss_fn(out, y_tgt[b])
+                    loss.backward()
+                    opt.step()
+
+            mdl.eval()
+            both_idx = np.concatenate([fit_idx, te_idx])
+            ev_t = torch.tensor(both_idx, dtype=torch.long, device=device)
+            p_parts, h_parts = [], []
+            with torch.no_grad():
+                for s in range(0, len(both_idx), 256):
+                    idx = ev_t[s : s + 256]
+                    max_l = max(int(lens_t[idx].max().item()), 2)
+                    raw_out, h_b = mdl(ids_t[idx, :max_l], msk_t[idx, :max_l])
+                    rd = raw_out.double()
+                    p_parts.append((torch.sigmoid(rd) if clf else (rd * y_sd + y_mu)).cpu().numpy())
+                    h_parts.append(h_b.float().cpu().numpy())
+            p_both = np.concatenate(p_parts)
+            h_both = np.concatenate(h_parts).astype(np.float64)
+            p_fit = p_both[: len(fit_idx)]
+            p_test = p_both[len(fit_idx) :]
+            h_fit, h_test = h_both[: len(fit_idx)], h_both[len(fit_idx) :]
+
+            x_std = preprocess_manual(load_features("all", ds, sp)[0], fit_mask).astype(np.float64)
+            x_tr, x_te = x_std[fit_mask], x_std[te_mask]
+            h_mu = h_fit.mean(axis=0, keepdims=True)
+            h_sd = np.where(h_fit.std(axis=0, keepdims=True) > 1e-12, h_fit.std(axis=0, keepdims=True), 1.0)
+            hx_tr = np.column_stack([(h_fit - h_mu) / h_sd, x_tr])
+            hx_te = np.column_stack([(h_test - h_mu) / h_sd, x_te])
+
+            p_fit_c = np.clip(p_fit, PROBABILITY_CLIP_EPS, 1.0 - PROBABILITY_CLIP_EPS) if clf else p_fit
+            p_te_c = np.clip(p_test, PROBABILITY_CLIP_EPS, 1.0 - PROBABILITY_CLIP_EPS) if clf else p_test
+            y_tr, y_te = y_all[fit_mask], y_all[te_mask]
+
+            def clip_if_clf(v: np.ndarray) -> np.ndarray:
+                return np.clip(v, PROBABILITY_CLIP_EPS, 1.0 - PROBABILITY_CLIP_EPS) if clf else v
+
+            pred_feat = clip_if_clf(closed_form_ridge(x_tr, y_tr, x_te))
+            pred_cat = clip_if_clf(closed_form_ridge(hx_tr, y_tr, hx_te))
+            pred_gric = GRiC(task=task, preprocess=False).fit(x_tr, y_tr, p_fit_c).predict(x_te, p_te_c).astype(np.float64)
+            pred_free = FreeSlopeGRiC(task=task, preprocess=False).fit(x_tr, y_tr, p_fit_c).predict(x_te, p_te_c).astype(np.float64)
+            pred_clip = FreeSlopeGRiC(task=task, clip_gamma=(0.0, 1.0), preprocess=False).fit(x_tr, y_tr, p_fit_c).predict(x_te, p_te_c).astype(np.float64)
+            pred_shrk = FreeSlopeGRiC(task=task, slope_penalty=30.0, preprocess=False).fit(x_tr, y_tr, p_fit_c).predict(x_te, p_te_c).astype(np.float64)
+            pred_lgric = (
+                LogitOffsetGRiC(alpha=3000.0, preprocess=False).fit(x_tr, y_tr, p_fit_c).predict(x_te, p_te_c).astype(np.float64)
+                if clf
+                else pred_gric
+            )
+
+            pred_eq = 0.5 * p_te_c + 0.5 * pred_feat
+            pred_map = {
+                "chemberta": p_te_c,
+                "feature_only": pred_feat,
+                "equal_avg": pred_eq,
+                "concat": pred_cat,
+                "gric_is": pred_gric,
+                "free_gamma_is": pred_free,
+                "clipped_gamma_is": pred_clip,
+                "shrink_gamma_is": pred_shrk,
+                "logit_or_gric_is": pred_lgric,
+            }
+            tcb_pred_dir = output_dir / "preds"
+            tcb_pred_dir.mkdir(parents=True, exist_ok=True)
+            np.savez_compressed(
+                tcb_pred_dir / f"{ds}_seed{seed:03d}.npz",
+                source=sp.loc[te_mask, "source"].to_numpy(dtype=str),
+                source_row_id=sp.loc[te_mask, "source_row_id"].to_numpy(dtype=np.int64),
+                drug=sp.loc[te_mask, "drug"].to_numpy(dtype=str),
+                y_test=y_te,
+                p_fit=p_fit,
+                p_test=p_test,
+                pred_concat_raw=pred_cat,
+                **{f"pred__{k}": v for k, v in pred_map.items()},
+            )
+
+            for m_name, pv in pred_map.items():
+                rows.append(
+                    {
+                        "dataset": ds,
+                        "seed": seed,
+                        "task": task,
+                        "metric": metric,
+                        "n_fit": int(len(fit_idx)),
+                        "method": m_name,
+                        "official": float(score_metric(y_te, pv, metric)),
+                        **score_all(y_te, pv, task),
+                    }
+                )
+    pd.DataFrame(rows).to_csv(output_dir / "tdc_chemberta_seeds.csv", index=False)
+
+
+def run_temporal_chemberta_budgets(
+    expansion_dir: Path,
+    model_id: str,
+    output_dir: Path,
+    device_name: str,
+) -> None:
+    """Adapt frozen early-campaign ChemBERTa-77M-MTR across C in {32, 64, 128, full} unique molecules (Table S20)."""
+    from transformers import AutoConfig, AutoModel, AutoTokenizer
+
+    from gric import FreeSlopeGRiC, GRiC, closed_form_ridge
+
+    device = torch.device(device_name)
+    use_bf16 = device.type == "cuda" and torch.cuda.is_bf16_supported()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    pred_dir = output_dir / "preds"
+    pred_dir.mkdir(parents=True, exist_ok=True)
+
+    tok = AutoTokenizer.from_pretrained(model_id)
+    base_cfg = AutoConfig.from_pretrained(model_id)
+    base_model = AutoModel.from_pretrained(model_id)
+    base_sd = {k: v.cpu().clone() for k, v in base_model.state_dict().items()}
+    del base_model
+
+    class _Reg(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.enc = AutoModel.from_config(base_cfg)
+            self.enc.load_state_dict(base_sd, strict=True)
+            self.head = nn.Linear(base_cfg.hidden_size, 1)
+
+        def forward(self, x_ids: torch.Tensor, x_msk: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+            h_cls = self.enc(input_ids=x_ids, attention_mask=x_msk).last_hidden_state[:, 0, :]
+            return self.head(h_cls).squeeze(-1), h_cls
+
+    endpoints = {
+        "logd": "LogD",
+        "ksol": "KSOL",
+        "hlm": "HLM CLint",
+        "mlm": "MLM CLint",
+        "caco_papp": "Caco-2 Permeability Papp A>B",
+        "caco_efflux": "Caco-2 Permeability Efflux",
+        "mppb": "MPPB",
+        "mbpb": "MBPB",
+        "mgmb": "MGMB",
+    }
+    weights = np.array([i / 20 for i in sorted(range(21), key=lambda i: (abs(i - 10), i))])
+    plan = json.loads((expansion_dir / "plan.json").read_text())
+    test_df = pd.read_csv(expansion_dir / "test_structures.csv")
+    labels_df = pd.read_csv(expansion_dir / "source/expansion_data_test.csv")
+    with np.load(expansion_dir / "features.npz", allow_pickle=False) as fz:
+        feat_df = pd.DataFrame(fz["features"], index=fz["drugs"])
+
+    _, cluster_all = np.unique(test_df["scaffold"].to_numpy(), return_inverse=True)
+    n_groups = int(cluster_all.max() + 1)
+    boot_weights = np.random.default_rng(1729).multinomial(n_groups, np.full(n_groups, 1.0 / n_groups), size=2000)
+
+    methods = [
+        "chemberta",
+        "mean_shift",
+        "affine",
+        "feature_only",
+        "equal_avg",
+        "weighted_avg",
+        "gric",
+        "free_gamma",
+        "clipped_gamma",
+        "shrink_gamma",
+        "concat",
+    ]
+    m_idx = {m: i for i, m in enumerate(methods)}
+    assay_rows: list[dict[str, object]] = []
+    err_pools: dict[tuple[str, str], list[tuple[str, float, np.ndarray, np.ndarray]]] = {}
+
+    for ep_i, (ep, col) in enumerate(endpoints.items()):
+        earlier = pd.read_csv(expansion_dir / f"{ep}_earlier.csv")
+        fit_idx = np.flatnonzero(earlier["role"] == "fit")
+        val_idx = np.flatnonzero(earlier["role"] == "valid")
+        adapt_idx = np.flatnonzero(earlier["role"] == "adaptation")
+        y_earlier = earlier["y"].to_numpy(dtype=np.float64)
+        scale_a = float(plan["endpoints"][ep]["scale"])
+
+        drugs_all = [*earlier["drug"].tolist(), *test_df["drug"].tolist()]
+        x_all = feat_df.loc[drugs_all].to_numpy(dtype=np.float64)
+        x_adapt_all, x_test_all = x_all[adapt_idx], x_all[len(earlier) :]
+        raw_t = pd.to_numeric(labels_df[col], errors="coerce").to_numpy(dtype=np.float64)
+        y_test_full = raw_t if ep == "logd" else np.log10(1.0 + np.maximum(raw_t, 0.0))
+        keep = np.isfinite(y_test_full) & test_df["novel"].to_numpy(dtype=bool)
+        y_te_keep, cl_keep = y_test_full[keep], cluster_all[keep]
+
+        cases = []
+        for d_seed in (2001, 2002, 2003, 2004, 2005):
+            perm = np.random.default_rng(d_seed).permutation(len(adapt_idx))
+            for b_int in (32, 64, 128):
+                if b_int < len(adapt_idx):
+                    cases.append((str(b_int), perm[:b_int]))
+        cases.append(("full", np.arange(len(adapt_idx))))
+
+        enc = tok(drugs_all, padding=True, truncation=True, max_length=128, return_tensors="pt")
+        ids_all, mask_all = enc["input_ids"].to(device), enc["attention_mask"].to(device)
+        seed_case_errs: dict[tuple[str, str], list[np.ndarray]] = {}
+
+        for seed in (1, 2, 3, 4, 5):
+            npz_p = pred_dir / f"{ep}_seed{seed:03d}.npz"
+            if npz_p.exists():
+                with np.load(npz_p, allow_pickle=False) as zp:
+                    p_all, h_all = zp["p_all"].astype(np.float64), zp["h_all"].astype(np.float64)
+            else:
+                torch.manual_seed(1000 * seed + ep_i)
+                if device.type == "cuda":
+                    torch.cuda.manual_seed_all(1000 * seed + ep_i)
+                y_fit, y_val = y_earlier[fit_idx], y_earlier[val_idx]
+                mu, sd = float(y_fit.mean()), max(float(y_fit.std(ddof=0)), 1e-8)
+                y_fit_t = torch.tensor((y_fit - mu) / sd, dtype=torch.float32, device=device)
+                fit_t = torch.tensor(fit_idx, dtype=torch.long, device=device)
+                val_t = torch.tensor(val_idx, dtype=torch.long, device=device)
+                mdl = _Reg().to(device)
+                opt = torch.optim.AdamW(mdl.parameters(), lr=1e-4, weight_decay=1e-2)
+                gen = torch.Generator(device=device).manual_seed(1000 * seed + ep_i)
+                best_mse, best_state = float("inf"), None
+                for _ in range(25):
+                    mdl.train()
+                    perm_tr = torch.randperm(len(fit_idx), generator=gen, device=device)
+                    for s in range(0, len(fit_idx), 64):
+                        sl = perm_tr[s : s + 64]
+                        idx = fit_t[sl]
+                        opt.zero_grad(set_to_none=True)
+                        if use_bf16:
+                            with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                                pr, _ = mdl(ids_all[idx], mask_all[idx])
+                                loss = nn.functional.mse_loss(pr.float(), y_fit_t[sl])
+                        else:
+                            pr, _ = mdl(ids_all[idx], mask_all[idx])
+                            loss = nn.functional.mse_loss(pr, y_fit_t[sl])
+                        loss.backward()
+                        opt.step()
+                    mdl.eval()
+                    vps = []
+                    with torch.no_grad():
+                        for s in range(0, len(val_idx), 256):
+                            idx = val_t[s : s + 256]
+                            vp, _ = mdl(ids_all[idx], mask_all[idx])
+                            vps.append(vp.float().cpu().numpy())
+                    vm = float(np.mean((np.concatenate(vps).astype(np.float64) * sd + mu - y_val) ** 2))
+                    if vm < best_mse - 1e-12:
+                        best_mse = vm
+                        best_state = {k: v.detach().cpu().clone() for k, v in mdl.state_dict().items()}
+                assert best_state is not None
+                mdl.load_state_dict(best_state)
+                mdl.eval()
+                ps, hs = [], []
+                all_t = torch.arange(ids_all.shape[0], dtype=torch.long, device=device)
+                with torch.no_grad():
+                    for s in range(0, ids_all.shape[0], 256):
+                        idx = all_t[s : s + 256]
+                        po, ho = mdl(ids_all[idx], mask_all[idx])
+                        ps.append(po.float().cpu().numpy())
+                        hs.append(ho.float().cpu().numpy())
+                p_all = np.concatenate(ps).astype(np.float64) * sd + mu
+                h_all = np.concatenate(hs).astype(np.float64)
+                np.savez_compressed(npz_p, p_all=p_all, h_all=h_all)
+
+            p_ad, p_te = p_all[adapt_idx], p_all[len(earlier) :][keep]
+            h_ad, h_te = h_all[adapt_idx], h_all[len(earlier) :][keep]
+            y_ad = y_earlier[adapt_idx]
+
+            def clip_ep(v: np.ndarray) -> np.ndarray:
+                return v if ep == "logd" else np.maximum(v, 0.0)
+
+            for pol, a_fn in (("sum3000", lambda n: (3000.0, 30.0)), ("mean3", lambda n: (3.0 * n, 30.0 * n / 32.0))):
+                for b_str, pos in cases:
+                    a_val, sp_val = a_fn(len(pos))
+                    n_c = len(pos)
+                    raw_b = np.vstack([x_adapt_all[pos], x_test_all[keep]])
+                    cm = np.zeros(len(raw_b), dtype=bool)
+                    cm[:n_c] = True
+                    xs = preprocess_manual(raw_b, cm).astype(np.float64)
+                    xc, xt = xs[:n_c], xs[n_c:]
+                    hm = h_ad[pos].mean(axis=0, keepdims=True)
+                    hsd = np.where(h_ad[pos].std(axis=0, keepdims=True) > 1e-12, h_ad[pos].std(axis=0, keepdims=True), 1.0)
+                    hxc, hxt = np.column_stack([(h_ad[pos] - hm) / hsd, xc]), np.column_stack([(h_te - hm) / hsd, xt])
+                    pc_d, yc_d = p_ad[pos], y_ad[pos]
+                    pf = closed_form_ridge(xc, yc_d, xt, alpha=a_val)
+                    cv_m = np.zeros(len(weights), dtype=np.float64)
+                    for tr_f, va_f in KFold(n_splits=3, shuffle=True, random_state=9173).split(xc):
+                        f_va = closed_form_ridge(xc[tr_f], yc_d[tr_f], xc[va_f], alpha=a_val * len(tr_f) / n_c)
+                        mix_v = weights[:, None] * pc_d[va_f][None, :] + (1.0 - weights[:, None]) * f_va[None, :]
+                        cv_m += np.sum(np.abs(clip_ep(mix_v) - yc_d[va_f][None, :]), axis=1)
+                    wb = float(weights[int(np.argmin(cv_m))])
+                    p_cen, y_cen = pc_d - pc_d.mean(), yc_d - yc_d.mean()
+                    b_af = float(np.dot(p_cen, y_cen) / np.dot(p_cen, p_cen)) if np.dot(p_cen, p_cen) > 1e-12 else 0.0
+                    a_af = float(yc_d.mean() - b_af * pc_d.mean())
+                    pr_map = {
+                        "chemberta": clip_ep(p_te),
+                        "mean_shift": clip_ep(p_te + float(np.mean(yc_d - pc_d))),
+                        "affine": clip_ep(a_af + b_af * p_te),
+                        "feature_only": clip_ep(pf),
+                        "equal_avg": clip_ep(0.5 * p_te + 0.5 * pf),
+                        "weighted_avg": clip_ep(wb * p_te + (1.0 - wb) * pf),
+                        "gric": clip_ep(GRiC(alpha=a_val, task="regression", preprocess=False).fit(xc, yc_d, pc_d).predict(xt, p_te)),
+                        "free_gamma": clip_ep(FreeSlopeGRiC(alpha=a_val, task="regression", preprocess=False).fit(xc, yc_d, pc_d).predict(xt, p_te)),
+                        "clipped_gamma": clip_ep(FreeSlopeGRiC(alpha=a_val, task="regression", clip_gamma=(0.0, 1.0), preprocess=False).fit(xc, yc_d, pc_d).predict(xt, p_te)),
+                        "shrink_gamma": clip_ep(FreeSlopeGRiC(alpha=a_val, task="regression", slope_penalty=sp_val, preprocess=False).fit(xc, yc_d, pc_d).predict(xt, p_te)),
+                        "concat": clip_ep(closed_form_ridge(hxc, yc_d, hxt, alpha=a_val)),
+                    }
+                    seed_case_errs.setdefault((pol, b_str), []).append(
+                        np.stack([np.abs(pr_map[m] - y_te_keep) for m in methods], axis=0)
+                    )
+
+        for (pol, b_str), e_lst in seed_case_errs.items():
+            me = np.mean(np.stack(e_lst, axis=0), axis=0)
+            mv = me.mean(axis=1)
+            rec_a: dict[str, object] = {"policy": pol, "budget": b_str, "endpoint": ep, "assay": endpoints[ep], "n_test": int(keep.sum()), "scale": scale_a}
+            for m in methods:
+                rec_a[f"mae_{m}"] = float(mv[m_idx[m]])
+            assay_rows.append(rec_a)
+            err_pools.setdefault((pol, b_str), []).append((ep, scale_a, me, cl_keep))
+
+    pd.DataFrame(assay_rows).to_csv(output_dir / "temporal_chemberta_assays.csv", index=False)
+    macro_rows = []
+    for (pol, b_str), items in sorted(err_pools.items()):
+        pt_arr = np.stack([me.mean(axis=1) for _, _, me, _ in items], axis=0)
+        bt_list = []
+        for _, _, me, ck in items:
+            cg = np.bincount(ck, minlength=n_groups).astype(np.float64)
+            sg = np.stack([np.bincount(ck, weights=me[mi], minlength=n_groups) for mi in range(len(methods))], axis=0)
+            bt_list.append((boot_weights @ sg.T) / (boot_weights @ cg)[:, None])
+        bt_arr = np.stack(bt_list, axis=0)
+        for c_name, ml, mr in (
+            ("gric_vs_chemberta", "gric", "chemberta"),
+            ("gric_vs_feature", "gric", "feature_only"),
+            ("gric_vs_equal_avg", "gric", "equal_avg"),
+            ("gric_vs_weighted_avg", "gric", "weighted_avg"),
+            ("gric_vs_free_gamma", "gric", "free_gamma"),
+            ("gric_vs_shrink_gamma", "gric", "shrink_gamma"),
+            ("shrink_vs_free_gamma", "shrink_gamma", "free_gamma"),
+        ):
+            il, ir = m_idx[ml], m_idx[mr]
+            rel_pt = 100.0 * (pt_arr[:, ir] - pt_arr[:, il]) / pt_arr[:, ir]
+            rel_bt = np.mean(100.0 * (bt_arr[:, :, ir] - bt_arr[:, :, il]) / bt_arr[:, :, ir], axis=0)
+            lo, hi = np.quantile(rel_bt, [0.025, 0.975])
+            macro_rows.append(
+                {
+                    "policy": pol,
+                    "budget": b_str,
+                    "contrast": c_name,
+                    "wins": int((pt_arr[:, il] < pt_arr[:, ir] - 1e-12).sum()),
+                    "n_assays": len(items),
+                    "rel_mae_red_mean_pct": float(np.mean(rel_pt)),
+                    "rel_mae_red_med_pct": float(np.median(rel_pt)),
+                    "rel_ci_lo": float(lo),
+                    "rel_ci_hi": float(hi),
+                }
+            )
+    pd.DataFrame(macro_rows).to_csv(output_dir / "temporal_chemberta_macro.csv", index=False)
 
 
 def parse_args() -> argparse.Namespace:
@@ -720,13 +1203,29 @@ def parse_args() -> argparse.Namespace:
     p_mol.add_argument("--seeds", type=int, nargs="+", default=list(range(1, 6)))
     p_mol.add_argument("--device", default="cpu")
 
-    p_cb = sub.add_parser("chemberta", help="Fine-tune ChemBERTa-77M-MTR across 11 assays (Fig 7, Tables S14, S22).")
+    p_cb = sub.add_parser("chemberta", help="Fine-tune ChemBERTa-77M-MTR across 11 assays (Fig 7, Tables S14, S25).")
     p_cb.add_argument("--raw-dir", type=Path, default=DATA_ROOT / "external_regression")
     p_cb.add_argument("--b2-inputs", type=Path, default=None)
     p_cb.add_argument("--model-id", default=CHEMBERTA_MODEL_ID)
     p_cb.add_argument("--output-dir", type=Path, default=RESULTS_ROOT / "external_adme" / "chemberta")
     p_cb.add_argument("--seeds", type=int, nargs="+", default=list(range(1, 6)))
     p_cb.add_argument("--device", default="cuda:0" if torch.cuda.is_available() else "cpu")
+
+    p_tcb = sub.add_parser("tdc-chemberta", help="Fine-tune ChemBERTa-77M-MTR across 22 TDC endpoints (Tables 8, S19).")
+    p_tcb.add_argument("--datasets", default="all")
+    p_tcb.add_argument("--seeds", default="1:6")
+    p_tcb.add_argument("--model-id", default=CHEMBERTA_MODEL_ID)
+    p_tcb.add_argument("--output-dir", type=Path, default=RESULTS_ROOT / "tdc_chemberta")
+    p_tcb.add_argument("--device", default="cuda:0" if torch.cuda.is_available() else "cpu")
+
+    p_tmp = sub.add_parser(
+        "temporal-chemberta",
+        help="Adapt early-campaign ChemBERTa-77M-MTR across scarce unique-molecule budgets on ExpansionRx (Table S20).",
+    )
+    p_tmp.add_argument("--expansion-dir", type=Path, default=RESULTS_ROOT / "revision_expansionrx")
+    p_tmp.add_argument("--model-id", default=CHEMBERTA_MODEL_ID)
+    p_tmp.add_argument("--output-dir", type=Path, default=RESULTS_ROOT / "temporal_chemberta")
+    p_tmp.add_argument("--device", default="cuda:0" if torch.cuda.is_available() else "cpu")
 
     return parser.parse_args()
 
@@ -755,6 +1254,23 @@ def main() -> int:
             args.model_id,
             args.output_dir,
             args.seeds,
+            args.device,
+        )
+    elif args.command == "tdc-chemberta":
+        from recap.data.datasets import parse_datasets, parse_seeds
+
+        run_tdc_chemberta_benchmark(
+            parse_datasets(args.datasets),
+            parse_seeds(args.seeds),
+            args.model_id,
+            args.output_dir,
+            args.device,
+        )
+    elif args.command == "temporal-chemberta":
+        run_temporal_chemberta_budgets(
+            args.expansion_dir,
+            args.model_id,
+            args.output_dir,
             args.device,
         )
     return 0

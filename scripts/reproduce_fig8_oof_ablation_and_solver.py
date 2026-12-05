@@ -866,7 +866,7 @@ def parse_args() -> argparse.Namespace:
     p_sol.add_argument("--datasets", default="all")
     p_sol.add_argument("--seeds", default="1:6")
     p_sol.add_argument("--cache-version", default="gcn_tv")
-    p_sol.add_argument("--residual-source", choices=("oof", "is"), default="oof")
+    p_sol.add_argument("--residual-source", choices=("is", "oof"), default="is")
     p_sol.add_argument("--output", type=Path, default=RESULTS_ROOT / "oof_ablation" / "solver_agreement.csv")
 
     return parser.parse_args()

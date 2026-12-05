@@ -80,15 +80,18 @@ def _fit_calibration_readouts(
     sy = yc - q_tr[:, 0]
     sp = pc - q_tr[:, 1]
     denom = float(pc @ sp)
+    num_delta = float(pc @ (sy - sp))
+    p_var = float(np.var(p_tr))
     g_free = float((pc @ sy) / (denom + 1e-12)) if denom > 1e-10 else 1.0
     g_clip = float(np.clip(g_free, 0.0, 1.0))
+    g_shrink = 1.0 + (num_delta / (denom + 30.0 * p_var + 1e-12))
 
     pred_feat = ym + q_te[:, 0]
     p_perp_te = p_te - (pm + q_te[:, 1])
     pred_gric = p_te + rm + (q_te[:, 0] - q_te[:, 1])
 
-    p_var = float(np.var(p_tr))
-    a_cal = float(np.cov(p_tr, y_tr, ddof=0)[0, 1] / (p_var + 1e-12)) if p_var > 1e-12 else 1.0
+    p_var_safe = p_var if p_var > 1e-12 else 1.0
+    a_cal = float(np.cov(p_tr, y_tr, ddof=0)[0, 1] / p_var_safe) if p_var > 1e-12 else 1.0
 
     preds = {
         "frozen": p_te.copy(),
@@ -99,6 +102,7 @@ def _fit_calibration_readouts(
         "gric": pred_gric,
         "free_gamma": pred_feat + g_free * p_perp_te,
         "clipped_gamma": pred_feat + g_clip * p_perp_te,
+        "shrink_gamma": pred_feat + g_shrink * p_perp_te,
     }
     return preds, g_free
 

@@ -690,6 +690,8 @@ def write_table_s18_summary(out, macro_df, scores_df, effects_df, coverage_df):
     specs = [
         ("Joint [h; m]: gamma=1 vs. free gamma", "matched", "fixed_vs_free", "fixed", "free"),
         ("Joint [h; m]: gamma=1 vs. free gamma", "tuned", "fixed_vs_free", "fixed", "free"),
+        ("Joint [h; m]: gamma=1 vs. Concat (gamma=0)", "matched", "fixed_vs_concat", "fixed", "concat"),
+        ("Joint [h; m]: gamma=1 vs. Concat (gamma=0)", "tuned", "fixed_vs_concat", "fixed", "concat"),
         ("GRiC vs. bare GNN", "matched", "gric_vs_gnn", "gric", "gnn"),
         ("GRiC vs. bare GNN", "tuned", "gric_vs_gnn", "gric", "gnn"),
         ("GRiC vs. Feature-only", "matched", "gric_vs_feature", "gric", "feature"),
