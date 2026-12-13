@@ -70,6 +70,7 @@ FUSION_ARCHITECTURES: tuple[str, ...] = ("gcn", "dmpnn", "gin", "gat")
 PRIMARY_METHODS: list[str] = [
     "gnn_only",
     "manual_only",
+    "manual_fixed",
     "concat_tuned",
     "avg",
     "weighted_ensemble",
@@ -79,17 +80,17 @@ PRIMARY_METHODS: list[str] = [
     "mlf",
     "is",
 ]
+TEN_METHODS_NO_FIXED_FEAT: list[str] = [m for m in PRIMARY_METHODS if m != "manual_fixed"]
 SPREAD_REFERENCE: list[str] = [
     "gnn_only",
     "manual_only",
     "concat_tuned",
-    "recap",
-    "recap_valtuned",
+    "is",
 ]
 
 
 def _score_primary_is_cell(dataset: str, seed: int, cache_version: str) -> dict[str, object]:
-    """Compute the pure in-sample GRiC test score on a cached train+val GCN."""
+    """Compute pure in-sample GRiC and fixed-penalty Feat_lambda0 test scores on a cached train+val GCN."""
     split = load_split(dataset, seed)
     y = load_labels(dataset, split).astype(np.float64)
     fit = split["split"].to_numpy() != "test"
@@ -100,6 +101,10 @@ def _score_primary_is_cell(dataset: str, seed: int, cache_version: str) -> dict[
     x = preprocess_manual(load_features("all", dataset, split)[0], fit)
     corr_test = closed_form_ridge(x[fit], y[fit] - p[fit], x[~fit], alpha=DEFAULT_RIDGE_ALPHA)
     pred = apply_additive(p[~fit], corr_test.astype(np.float32), 1.0, task)
+    feat_raw = closed_form_ridge(x[fit], y[fit], x[~fit], alpha=DEFAULT_RIDGE_ALPHA)
+    pred_feat_fixed = (
+        np.clip(feat_raw, PROBABILITY_CLIP_EPS, 1.0 - PROBABILITY_CLIP_EPS) if task == "classification" else feat_raw
+    )
     return {
         "dataset": dataset,
         "seed": seed,
@@ -107,6 +112,7 @@ def _score_primary_is_cell(dataset: str, seed: int, cache_version: str) -> dict[
         "task": task,
         "n_fit": int(fit.sum()),
         "official": float(score_metric(y[~fit], pred, metric)),
+        "manual_fixed": float(score_metric(y[~fit], pred_feat_fixed, metric)),
     }
 
 
@@ -135,7 +141,8 @@ def summarize_ten_method_ranks(
     datasets = list(primary_df["dataset"].unique())
     seeds = list(primary_df["seed"].unique())
     scores = pd.read_csv(baseline_csv).query("protocol=='trainval' and split=='test' and block=='all'")
-    table = _complete_means(scores, datasets, seeds, PRIMARY_METHODS[:6] + ["recap", "recap_valtuned"])
+    tuned_methods = [m for m in TEN_METHODS_NO_FIXED_FEAT if m not in ("fh", "add", "mlf", "is")]
+    table = _complete_means(scores, datasets, seeds, tuned_methods + ["recap", "recap_valtuned"])
 
     for head, path in cotrain_csvs.items():
         rows = pd.read_csv(path)
@@ -151,24 +158,46 @@ def summarize_ten_method_ranks(
     if not np.isfinite(table.to_numpy()).all():
         raise ValueError("Non-finite comparator value encountered in primary benchmark.")
 
+    table["manual_fixed"] = primary_df.groupby("dataset")["manual_fixed"].mean()
     table["is"] = primary_df.groupby("dataset")["official"].mean()
     table["is_seed_sd"] = primary_df.groupby("dataset")["official"].std()
     table = table.join(primary_df.groupby("dataset")[["metric", "task", "n_fit"]].first())
 
+    def _rank_df_tol(df: pd.DataFrame, tol: float = 1e-12) -> pd.DataFrame:
+        arr = df.to_numpy(dtype=float)
+        out = np.empty_like(arr)
+        for i, row in enumerate(arr):
+            order = np.argsort(-row, kind="mergesort")
+            s_row = row[order]
+            m = len(s_row)
+            rks = np.empty(m, dtype=float)
+            st = 0
+            while st < m:
+                ed = st + 1
+                while ed < m and abs(s_row[ed] - s_row[st]) <= tol:
+                    ed += 1
+                rks[st:ed] = 0.5 * ((st + 1) + ed)
+                st = ed
+            inv = np.empty(m, dtype=int)
+            inv[order] = np.arange(m)
+            out[i] = rks[inv]
+        return pd.DataFrame(out, index=df.index, columns=df.columns)
+
     sign = np.where(table["metric"] == "mae", -1.0, 1.0)
-    ranks = table[PRIMARY_METHODS].mul(sign, axis=0).rank(axis=1, ascending=False, method="average")
-    oof_ranks = (
-        table[PRIMARY_METHODS]
-        .assign(**{"is": table["recap"]})
-        .mul(sign, axis=0)
-        .rank(axis=1, ascending=False, method="average")
+    ranks = _rank_df_tol(table[PRIMARY_METHODS].mul(sign, axis=0), tol=1e-12)
+    ten_ranks = _rank_df_tol(table[TEN_METHODS_NO_FIXED_FEAT].mul(sign, axis=0), tol=1e-12)
+    oof_ranks = _rank_df_tol(
+        table[PRIMARY_METHODS].assign(**{"is": table["recap"]}).mul(sign, axis=0),
+        tol=1e-12,
     )
     table["rank_is"] = ranks["is"]
+    table["rank_is_10method"] = ten_ranks["is"]
     table["rank_oof"] = oof_ranks["is"]
 
     spread = table[SPREAD_REFERENCE].std(axis=1).replace(0.0, np.nan)
+    oof_spread = table[["gnn_only", "manual_only", "concat_tuned", "recap", "recap_valtuned"]].std(axis=1).replace(0.0, np.nan)
     table["gap_is"] = (table["is"] - table["concat_tuned"]) * sign / spread
-    table["gap_oof"] = (table["recap"] - table["concat_tuned"]) * sign / spread
+    table["gap_oof"] = (table["recap"] - table["concat_tuned"]) * sign / oof_spread
 
     output_dir.mkdir(parents=True, exist_ok=True)
     table.to_csv(output_dir / "primary_benchmark.csv")
@@ -188,6 +217,9 @@ def summarize_ten_method_ranks(
                     "method": method,
                     "n": int(len(subset)),
                     "mean_rank": float(ranks.loc[subset, method].mean()),
+                    "ten_method_mean_rank": (
+                        float(ten_ranks.loc[subset, method].mean()) if method in TEN_METHODS_NO_FIXED_FEAT else np.nan
+                    ),
                     "oof_context_mean_rank": float(oof_ranks.loc[subset, method].mean()),
                 }
             )
@@ -245,7 +277,7 @@ def parse_args() -> argparse.Namespace:
     p_cons = sub.add_parser("consolidate", help="Consolidate shard directories into tables/.")
     p_cons.add_argument("experiments", nargs="+")
 
-    p_rank = sub.add_parser("summarize-ranks", help="Compute 10-method Table 2 rank summaries.")
+    p_rank = sub.add_parser("summarize-ranks", help="Compute 11-method Table 2 rank summaries (including Feat_lambda0).")
     p_rank.add_argument("--datasets", default="all")
     p_rank.add_argument("--seeds", default="1:6")
     p_rank.add_argument("--cache", default="gcn_tv")
@@ -333,7 +365,7 @@ def main() -> int:
     elif args.command == "summarize-ranks":
         companion = [args.baseline, args.fh, args.add, args.mlf]
         if any(companion) and not all(companion):
-            raise SystemExit("Provide --baseline, --fh, --add, and --mlf together for 10-method ranks.")
+            raise SystemExit("Provide --baseline, --fh, --add, and --mlf together for 11-method Table 2 ranks.")
         rows = [
             _score_primary_is_cell(ds, seed, args.cache)
             for ds in parse_datasets(args.datasets)

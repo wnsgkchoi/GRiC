@@ -143,6 +143,18 @@ def stage_external(out):
         save(out, "b2", f"{source}_{assay}_{seed:03d}", rows)
 
 
+@lru_cache(maxsize=8)
+def _grover_input_arrays(input_path: str) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    with np.load(input_path, allow_pickle=False) as data:
+        return (
+            data["x"],
+            data["y"].astype(np.float64),
+            data["canonical"],
+            data["scaffold"],
+            data["tdc_overlap"],
+        )
+
+
 def stage_grover(out):
     for entry in read_json(GROVER / "results/inputs/CELLS.json")["entries"]:
         base, assay, seed = entry["base"], entry["assay"], entry["seed"]
@@ -155,19 +167,48 @@ def stage_grover(out):
         fit, valid = np.array(entry["gradient_FR"]), np.array(entry["checkpoint_V"])
         if set(test) & (set(fit) | set(valid)):
             raise ValueError(f"Test rows used in fit or validation: {cell}")
-        with np.load(entry["input"], allow_pickle=False) as data:
-            canonical = data["canonical"]
-            if set(canonical[fit]) & set(canonical[valid]):
-                raise ValueError(f"Validation molecules used in fit: {cell}")
-            for key in ("canonical", "tdc_overlap", "y"):
-                np.testing.assert_array_equal(data[key][test], rows[key])
-            if set(canonical[valid]) & set(rows["canonical"][~rows["own_train_overlap"]]):
-                raise ValueError(f"Validation molecule missed by overlap mask: {cell}")
-            rows.update(valid_y=data["y"][valid], valid_indices=valid, n_fit=len(fit))
+        x_raw, y_all, canonical, scaffold, tdc_ov = _grover_input_arrays(str(entry["input"]))
+        if set(canonical[fit]) & set(canonical[valid]):
+            raise ValueError(f"Validation molecules used in fit: {cell}")
+        np.testing.assert_array_equal(canonical[test], rows["canonical"])
+        np.testing.assert_array_equal(tdc_ov[test], rows["tdc_overlap"])
+        np.testing.assert_array_equal(y_all[test], rows["y"])
+        if set(canonical[valid]) & set(rows["canonical"][~rows["own_train_overlap"]]):
+            raise ValueError(f"Validation molecule missed by overlap mask: {cell}")
+        pub_train = np.setdiff1d(np.arange(len(y_all)), test)
+        nov_scaf = ~np.isin(scaffold[test], scaffold[pub_train])
+        rows.update(
+            valid_y=y_all[valid],
+            valid_indices=valid,
+            n_fit=len(fit),
+            s26_novel_scaffold=nov_scaf,
+        )
         with np.load(GROVER / "results/corrections" / cell, allow_pickle=False) as data:
+            p_all = data["pred__A0__native"].astype(np.float64)
             rows.update({key: value[test] for key, value in predictions(data).items()})
             valid_methods = ["A0__native", *(f"A0__manual_direct__{p}" for p in PENALTIES)]
             rows.update({f"valid__{method}": data[f"pred__{method}"][valid] for method in valid_methods})
+        with np.load(GROVER / "results/matched_fold_targets" / cell, allow_pickle=False) as mf:
+            rows.update(
+                s26_fold_unseen=mf["pred__A0__fold_UNSEEN__sum3000"][test].astype(np.float64),
+                s26_fold_seen1=mf["pred__A0__fold_SEEN1__sum3000"][test].astype(np.float64),
+                s26_fold_seen2=mf["pred__A0__fold_SEEN2__sum3000"][test].astype(np.float64),
+            )
+        fit_mask = np.isin(np.arange(len(y_all)), fit)
+        x_std = preprocess_manual(x_raw, fit_mask).astype(np.float64)
+        _, sv_gammas = _slope_variants_np(
+            x_std[fit], p_all[fit], y_all[fit], x_std[test], p_all[test], lam=DEFAULT_RIDGE_ALPHA
+        )
+        sv_preds, _ = _slope_variants_np(
+            x_std[fit], p_all[fit], y_all[fit], x_std[test], p_all[test], lam=DEFAULT_RIDGE_ALPHA
+        )
+        p_perp = sv_preds["_p_perp_te"]
+        u_te = y_all[test] - sv_preds["feature_only"]
+        rows.update(
+            s26_equal_avg=0.5 * p_all[test] + 0.5 * rows["pred__A0__manual_direct__sum3000"].astype(np.float64),
+            s26_g_free=float(sv_gammas["g_free"]),
+            s26_gamma_star=float((p_perp @ u_te) / (p_perp @ p_perp + 1e-12)),
+        )
         save(out, "corrections", name, rows | meta)
         with np.load(E1 / "results/e1_external" / cell, allow_pickle=False) as data:
             e1 = {key: data[key] for key in GROVER_ROWS} | predictions(data)
@@ -318,6 +359,8 @@ def stage_chemberta(out):
     for path in sorted((SUPPORT_EV / "ext_chemberta_preds").glob("*.npz")):
         with np.load(path, allow_pickle=False) as z:
             src, aid, seed = str(z["source"]), str(z["assay_id"]), int(z["seed"])
+            if (out / "external" / f"{src}_{aid}_{seed:03d}.npz").exists():
+                continue
             m_row = ext_meta.loc[(src, aid, seed)]
             rows_e = {
                 "source": src,
@@ -367,6 +410,8 @@ def stage_chemberta(out):
         "mppb": "MPPB", "mbpb": "MBPB", "mgmb": "MGMB",
     }
     for ep, col in ep_map.items():
+        if (out / "temporal" / f"{ep}.npz").exists():
+            continue
         earlier = pd.read_csv(exp_in / f"{ep}_earlier.csv")
         fit_idx = np.flatnonzero(earlier["role"] == "fit")
         adapt_idx = np.flatnonzero(earlier["role"] == "adaptation")
@@ -465,6 +510,67 @@ def stage_chemberta(out):
                 dtype=np.float64,
             )
         save(out, "temporal", ep, ep_bundle)
+
+    # 4. 6 Biogen published-split ChemBERTa assays x 5 seeds (30 cells matching GROVER splits)
+    bpub_dir = SUPPORT_EV / "biogen_pub_chemberta_preds"
+    if bpub_dir.exists():
+        g_entries = {
+            (e["assay"], int(e["seed"])): e
+            for e in read_json(GROVER / "results/inputs/CELLS.json")["entries"]
+            if e["base"] == "grover_graph"
+        }
+        grid_w = np.array([i / 10.0 for i in sorted(range(11), key=lambda i: (abs(i - 5), i))])
+        for path in sorted(bpub_dir.glob("*.npz")):
+            with np.load(path, allow_pickle=False) as z:
+                assay = str(z["assay"])
+                seed = int(z["seed"])
+                e_g = g_entries[(assay, seed)]
+                x_raw, y_all, _, _, _ = _grover_input_arrays(str(e_g["input"]))
+                fit = np.asarray(e_g["gradient_FR"], dtype=np.int64)
+                test = z["test_indices"].astype(np.int64)
+                fit_m = np.isin(np.arange(len(y_all)), fit)
+                x_std = preprocess_manual(x_raw, fit_m).astype(np.float64)
+                x_tr, x_te = x_std[fit], x_std[test]
+                y_tr, y_te = y_all[fit], z["y"].astype(np.float64)
+                pf_te = z["pred_feature_only"].astype(np.float64)
+                pf_va = z["pred_feature_valid"].astype(np.float64)
+                y_va = z["valid_y"].astype(np.float64)
+                row_b = {
+                    "assay": assay,
+                    "seed": seed,
+                    "n_fit": int(z["n_fit"]),
+                    "best_ep": int(z["best_ep"]),
+                    "test_indices": test,
+                    "canonical": z["canonical"].astype(str),
+                    "y": y_te,
+                    "own_train_overlap": z["own_train_overlap"].astype(bool),
+                    "novel_train_scaffold": z["novel_train_scaffold"].astype(bool),
+                    "pred__feature_only": pf_te,
+                }
+                for tag in ("ep20", "valbest"):
+                    p_fit = z[f"p_fit_{tag}"].astype(np.float64)
+                    p_va = z[f"p_val_{tag}"].astype(np.float64)
+                    p_te = z[f"p_test_{tag}"].astype(np.float64)
+                    sv, gm = _slope_variants_np(x_tr, p_fit, y_tr, x_te, p_te)
+                    mae_g = np.abs(grid_w[:, None] * p_va + (1.0 - grid_w[:, None]) * pf_va - y_va).mean(axis=1)
+                    w_v = float(grid_w[int(np.flatnonzero(mae_g <= mae_g.min() + 1e-12)[0])])
+                    p_perp = sv["_p_perp_te"]
+                    u_te = y_te - pf_te
+                    row_b.update({
+                        f"pred__{tag}__chemberta": p_te,
+                        f"pred__{tag}__equal_avg": 0.5 * p_te + 0.5 * pf_te,
+                        f"pred__{tag}__weighted_avg": w_v * p_te + (1.0 - w_v) * pf_te,
+                        f"pred__{tag}__concat": z[f"pred_concat_{tag}"].astype(np.float64),
+                        f"pred__{tag}__free_gamma_is": sv["free_gamma_is"],
+                        f"pred__{tag}__shrink_gamma_is": sv["shrink_gamma_is"],
+                        f"pred__{tag}__clipped_gamma_is": sv["clipped_gamma_is"],
+                        f"pred__{tag}__gric_is": sv["gric_is"],
+                        f"g_free__{tag}": float(gm["g_free"]),
+                        f"g_sh30__{tag}": float(gm["g_sh30"]),
+                        f"gamma_star__{tag}": float((p_perp @ u_te) / (p_perp @ p_perp + 1e-12)),
+                        f"w_val__{tag}": w_v,
+                    })
+                save(out, "biogen_published", f"{assay}_{seed:03d}", row_b)
 
 
 STAGE = {"tdc": stage_tdc, "external": stage_external, "grover": stage_grover,

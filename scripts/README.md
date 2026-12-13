@@ -10,16 +10,17 @@ Every script in `scripts/` follows PEP 8 naming and maps directly to the Tables 
 | :--- | :--- | :--- |
 | **Table S1**, **Table S2**, **Additional file 2** | Download 22 TDC ADMET datasets (SHA-256 verified), build 5-seed scaffold splits, extract 2,738 RDKit descriptors, and summarize split/target distributions | `prepare_tdc_data.py --write-distributions` |
 | *Stage-1 GNN caches* | Train & cache frozen Stage-1 GNN backbones (`train` or `trainval`, optional `--with-oof`) | `train_gnn_cache.py` |
-| **Table 2**, **Figure 1c** | 11-method primary TDC benchmark (tuned linear baselines, fixed-$\lambda$ Feature-only, co-trained fusion reconstructions, pure-IS GRiC, and cohort-size mean ranks) | `reproduce_tab2_primary_benchmark.py` |
+| **Table 2** | 11-method primary TDC benchmark (tuned linear baselines, fixed-$\lambda$ Feature-only, co-trained fusion reconstructions, pure-IS GRiC, and cohort-size mean ranks) | `reproduce_tab2_primary_benchmark.py` |
 | **Table 3**, **Figures 2–3**, **Tables S3, S7, S8, S11** | Matched squared-error $\lambda=3000$ readouts, paired cluster-bootstrap 95% CIs, convex mixtures, LOEO penalty selection, dense $[600, 10000]$ path, and GCV / LOOCV | `reproduce_tab3_matched_and_penalties.py` |
 | **Figures 4–5**, **Table S4**, **Figures S1–S2** | FWL variance-ratio decomposition ($\mathrm{Var}(p_\perp)/\mathrm{Var}(p)$, $\gamma^*$), signed error alignment $2\overline{eg}-\overline{g^2}$, binary decision retention, and nested subsampling down to $n=100$ | `reproduce_fig4_fig5_fwl_and_size.py` |
 | **Table 4**, **Tables S6, S9, S10** | Equal-RMS residual-vs-label direction controls (20-ep GCN & 40-ep GCN + 100-ep D-MPNN), Centered/Self-$h$/Permuted controls, `MolLogP` refits, descriptor subsets ($\lambda \propto d_{\mathrm{act}}$), and block-normalized ridge | `reproduce_tab4_direction_and_features.py` |
-| **Figure 6**, **Table S5** | Post-deployment adaptation on $C \in \{16, 32, 64, 128, 256\}$ unseen TDC validation assay rows (`GRiC`, `Free-γ`, `Clipped-γ`, `Shrink-γ`, within-draw preprocessing) | `reproduce_fig6_tabS5_unseen_calibration.py` |
+| **Figure 6**, **Table S5** | Post-deployment adaptation on $C \in \{16, 32, 64, 128, 256\}$ unseen TDC validation assay rows (`GRiC`, `Free-γ`, `Clip-γ`, `Shrink-γ`, Brier/MAE loss and official TDC metrics under `--penalty-policy {sum3000,mean3}`, within-draw preprocessing) | `reproduce_fig6_tabS5_unseen_calibration.py` |
 | **Table S18** | Locked-protocol OpenADMET-ExpansionRx temporal-split label-budget checks across 9 assays $\times$ GCN & D-MPNN (`prepare`..`score` or replay-bundle `score`) | `reproduce_tabS18_expansionrx.py` |
-| **Table 5**, **Table S12** | TDC-overlap-filtered cross-assay surrogate adaptation of `ADMET-AI v2.0.0` across 10 external Biogen & ASAP assays and scarce budgets | `reproduce_tab5_admetai.py` |
+| **Table 5**, **Table S12** | TDC-overlap-filtered cross-assay surrogate adaptation of `ADMET-AI v2.0.0` across 10 external Biogen & ASAP assays, scarce budgets, and `ASAP KSOL` $\log_{10}(1+c)$ concentration-transform sensitivity | `reproduce_tab5_admetai.py` |
 | **Table 6**, **Tables S13, S24**, **Figure 8c** | Nine cached GNN architectures + same-split Feature-only, validation-tuned D-MPNN add-on, and official 100-epoch `FH-GNN` | `reproduce_tab6_backbones_and_fhgnn.py` |
-| **Tables 7–9**, **Figure 7**, **Tables S14, S19, S20, S25**, **Figure S3** | External Biogen/ASAP 20-epoch GCN benchmarks, MoleculeNet subsampling budgets (`BACE`, `ClinTox`, `SIDER`), fine-tuned `ChemBERTa-77M-MTR` across 11 external assays and all 22 TDC endpoints, and scarce unique-molecule temporal adaptation of frozen `ChemBERTa-77M-MTR` across 9 OpenADMET-ExpansionRx assays | `reproduce_tab7_fig7_external_chemberta.py` |
-| **Figure 8a,b**, **Tables S21, S22, S23, S26, S27** | Pure-IS Cholesky vs float64 L-BFGS verification (`Table S21`), direct IS vs 3-fold OOF (`Table S22`), `{10..100}`-epoch GCN/D-MPNN self-damping contraction (`Table S23`), GROVER on six Biogen assays (`Table S26`, `reproduce/run.py score grover`), and $K \in \{3, 5, 10\}$ fold sensitivity (`Table S27`) | `reproduce_fig8_oof_ablation_and_solver.py` |
+| **Tables 7–9**, **Figure 7**, **Tables S14, S19, S20, S25, S26**, **Figure S3** | External Biogen/ASAP 20-epoch GCN benchmarks, MoleculeNet subsampling budgets (`BACE`, `ClinTox`, `SIDER`), fine-tuned `ChemBERTa-77M-MTR` across 11 external assays, all 22 TDC endpoints, and Biogen's published splits matching GROVER (`biogen-published-chemberta`), plus scarce unique-molecule temporal adaptation across 9 OpenADMET-ExpansionRx assays | `reproduce_tab7_fig7_external_chemberta.py` |
+| **Table 9**, **Sections 3.2–3.4, 4**, **Tables S5, S26** | Cross-panel fixed-slope sensitivity ($\gamma_0 \in \{0.50, 0.75\}$ and LOPO checks), Biogen validation-split usage (`Selector` vs $\hat\gamma_{\mathrm{val}}$ vs Stage-2 `Pool GRiC`/`Pool Free` across checkpoint-reused and untouched panels), pretrained $\mathrm{Var}(p_\perp)/\mathrm{Var}(p)$, retrospective panel excess-loss summaries (16-assay bootstrap 95% CIs, GROVER vs ChemBERTa model-family stratifications, and 40 evaluations), unseen adaptation endpoint-bootstrap 95% CIs, cohort-size $p$-values, and Solubility congeneric scaffold & Morgan Tanimoto $\ge 0.5$ close-analog checks | `reproduce_tab9_regime_diagnostics.py` |
+| **Figure 8a,b**, **Tables S21, S22, S23, S26, S27** | Pure-IS Cholesky vs float64 L-BFGS & mini-batch gradient-trained linear readouts (`Table S21`), direct IS vs 3-fold OOF (`Table S22`), `{10..100}`-epoch GCN/D-MPNN self-damping contraction (`Table S23`), GROVER on six Biogen assays (`Table S26`, `reproduce/run.py score grover`), and $K \in \{3, 5, 10\}$ fold sensitivity (`Table S27`) | `reproduce_fig8_oof_ablation_and_solver.py` |
 | **Figures 9–10**, **Tables S15, S16, S17** | Regression target kurtosis vs $\lambda^*$ & $\ln y$ refits (`Table S15`), binary probability clipping & `LogitOffsetGRiC` L-BFGS BCE controls (`Table S16`), and 2026-07-02 TDC leaderboard comparison (`Table S17`) | `reproduce_fig9_fig10_boundaries_leaderboard.py` |
 
 *(Helper modules prefixed with an underscore — `_experiment_shards.py` and `_external_datasets.py` — provide shared shard I/O and checksum-verified external dataset loaders.)*
@@ -81,6 +82,7 @@ python scripts/reproduce_tab4_direction_and_features.py feature-subsets --matche
 
 ```bash
 python scripts/reproduce_fig6_tabS5_unseen_calibration.py --matched-dir results/matched
+python scripts/reproduce_fig6_tabS5_unseen_calibration.py --matched-dir results/matched --penalty-policy mean3 --out results/unseen_calibration_mean3.csv
 python scripts/reproduce_tab5_admetai.py --device cuda:0 --output-dir results/admetai
 
 # ExpansionRx: operator check, direct scoring of a staged replay bundle, or full pipeline from raw HuggingFace data:
@@ -88,7 +90,7 @@ python scripts/reproduce_tabS18_expansionrx.py self-test
 python scripts/reproduce_tabS18_expansionrx.py score --output /path/to/frozen-inputs/expansionrx
 ```
 
-### 5. Upstream Backbone Capacity, FH-GNN, External ADME & ChemBERTa-77M-MTR (Section 3.4; Tables 6–8, Figure 7, Tables S13, S14, S19, S23, S24, S25, Figure S3)
+### 5. Upstream Backbone Capacity, FH-GNN, External ADME & ChemBERTa-77M-MTR (Section 3.4; Tables 6–9, Figure 7, Tables S13, S14, S19, S20, S24, S25, S26, Figure S3)
 
 ```bash
 # Nine cached train-only GNN backbones (seeds 0..4) and validation-tuned strong D-MPNN:
@@ -112,9 +114,11 @@ python scripts/reproduce_tab7_fig7_external_chemberta.py moleculenet-budgets --d
 python scripts/reproduce_tab7_fig7_external_chemberta.py chemberta --device cuda:0
 python scripts/reproduce_tab7_fig7_external_chemberta.py tdc-chemberta --device cuda:0
 python scripts/reproduce_tab7_fig7_external_chemberta.py temporal-chemberta --device cuda:0
+python scripts/reproduce_tab7_fig7_external_chemberta.py biogen-published-chemberta --device cuda:0
+python scripts/reproduce_tab9_regime_diagnostics.py --out-dir results/regime_diagnostics
 ```
 
-### 6. Solver Verification, In-Sample vs Out-of-Fold Ablations & Operating Boundaries (Sections 2.2, 3.5–3.6; Figures 8–10, Tables S15–S17, S20–S22, S26)
+### 6. Solver Verification, In-Sample vs Out-of-Fold Ablations & Operating Boundaries (Sections 2.2, 3.5–3.6; Figures 8–10, Tables S15–S17, S21–S23, S26, S27)
 
 ```bash
 python scripts/reproduce_fig8_oof_ablation_and_solver.py primary-is-vs-oof --cache-version gcn_tv_archived
@@ -123,6 +127,7 @@ python scripts/reproduce_fig8_oof_ablation_and_solver.py epoch-damping score --s
 python scripts/reproduce_fig8_oof_ablation_and_solver.py k-sensitivity --device cuda:0
 python scripts/reproduce_fig8_oof_ablation_and_solver.py grouped-oof --device cpu
 python scripts/reproduce_fig8_oof_ablation_and_solver.py solver --cache-version gcn_tv_archived --residual-source is
+python scripts/reproduce_fig8_oof_ablation_and_solver.py gradient-linear --cache-version gcn_tv_archived --device cuda:0
 
 python scripts/reproduce_fig9_fig10_boundaries_leaderboard.py kurtosis-and-log --matched-dir results/matched
 python scripts/reproduce_fig9_fig10_boundaries_leaderboard.py logit-offset --matched-dir results/matched

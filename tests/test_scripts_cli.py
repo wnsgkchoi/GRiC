@@ -25,6 +25,7 @@ PUBLIC_CLI_SCRIPTS: tuple[str, ...] = (
     "reproduce_tab7_fig7_external_chemberta.py",
     "reproduce_fig8_oof_ablation_and_solver.py",
     "reproduce_fig9_fig10_boundaries_leaderboard.py",
+    "reproduce_tab9_regime_diagnostics.py",
 )
 
 

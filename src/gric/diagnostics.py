@@ -1,7 +1,7 @@
-"""Closed-form linear algebra, FWL decomposition, and penalty-selection utilities.
+"""Closed-form linear algebra, ridge-residualized decomposition, and penalty-selection utilities.
 
 Implements the exact primal/dual Cholesky ridge solver (Eq. 4), the
-Frisch-Waugh-Lovell prior-centered decomposition and ex-post ``gamma*`` identity
+prior-centered ridge-residualized decomposition and ex-post ``gamma*`` identity
 (Eqs. 5 and 7), and closed-form GCV / LOOCV selectors (Section 3.1).
 """
 
@@ -16,7 +16,7 @@ from scipy.linalg import cho_factor, cho_solve, solve_triangular
 
 @dataclass(frozen=True)
 class FWLDecompositionResult:
-    """Summary of the ex-post Frisch-Waugh-Lovell decomposition on an evaluation set.
+    """Summary of the ex-post ridge-residualized decomposition on an evaluation set.
 
     Attributes:
         r_y: Feature-only ridge prediction ``R_lambda(y)`` on the evaluation set.
@@ -106,7 +106,7 @@ def fwl_decomposition(
     p_eval: np.ndarray,
     alpha: float = 3000.0,
 ) -> FWLDecompositionResult:
-    """Compute the Frisch-Waugh-Lovell decomposition on held-out evaluation data.
+    """Compute the prior-centered ridge-residualized decomposition on held-out evaluation data.
 
     Verifies the algebraic identity ``p + R_lambda(y - p) == R_lambda(y) + (p - R_lambda(p))``
     and ``MSE_Feat - MSE_GRiC == E[p_perp^2] * (2 * gamma* - 1)``.

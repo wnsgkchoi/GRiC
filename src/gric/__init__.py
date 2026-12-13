@@ -12,8 +12,8 @@ standardized RDKit descriptors:
 - :class:`ManualPreprocessor`: Fitting-pool median imputation, 1st/99th percentile
   winsorization, and zero-mean unit-variance standardization.
 - :func:`compute_molecular_features`: 2,738-column five-family RDKit feature bank.
-- :func:`fwl_decomposition`: Frisch-Waugh-Lovell variance-ratio and ex-post
-  ``gamma*`` accounting.
+- :func:`fwl_decomposition`: Ridge-residualized variance-ratio and ex-post
+  ``gamma*`` accounting (Eqs. 5 and 7).
 """
 
 from __future__ import annotations

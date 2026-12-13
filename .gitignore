@@ -54,6 +54,7 @@
 !/scripts/reproduce_tab7_fig7_external_chemberta.py
 !/scripts/reproduce_fig8_oof_ablation_and_solver.py
 !/scripts/reproduce_fig9_fig10_boundaries_leaderboard.py
+!/scripts/reproduce_tab9_regime_diagnostics.py
 
 # Self-contained CPU scoring replay runner and SHA-256-sealed scoring modules.
 /reproduce/*

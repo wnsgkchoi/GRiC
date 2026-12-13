@@ -48,7 +48,7 @@ COUNTS = {
     "external": {"b2": 55},
     "grover": {"corrections": 60, "coefficient": 60},
     "expansionrx": {"predictions": 90},
-    "chemberta": {"tdc": 110, "external": 55, "temporal": 9},
+    "chemberta": {"tdc": 110, "external": 55, "temporal": 9, "biogen_published": 30},
 }
 SEEDS = tuple(range(1, 6))
 
@@ -291,6 +291,95 @@ def score_grover(source, out):
     terms["unit_anchor_p_term_sd_over_target"] = terms["p_sd_R"] / terms["target_sd_R"]
     terms.to_csv(out / "coefficient_terms.csv", index=False)
     shutil.copyfile(source / "measured_costs.csv", out / "recorded_training_times.csv")
+
+    first_blk = next(iter(corrections_blocks.values()))[0]
+    if "s26_novel_scaffold" in first_blk:
+        costs_idx = pd.read_csv(source / "measured_costs.csv").set_index(["base", "assay"])
+        s26_rows = []
+        for base_k in ("grover_graph", "grover_fusion"):
+            for assay_k in engine.ASSAYS:
+                seeds_arr = five_seeds(corrections_blocks[base_k, assay_k])
+                s0 = seeds_arr[0]
+                yt = s0["y"].astype(np.float64)
+                canon_t = s0["canonical"]
+                dup_m = s0["own_train_overlap"].astype(bool)
+                nov_m = s0["s26_novel_scaffold"].astype(bool)
+                no_dup_m = ~dup_m
+                _, cl_idx = np.unique(canon_t, return_inverse=True)
+                n_cl = int(cl_idx.max()) + 1
+                cl_sizes = np.bincount(cl_idx)
+                draws = np.random.RandomState(20261115).multinomial(n_cl, np.ones(n_cl) / n_cl, size=2000)
+                denoms = draws @ cl_sizes
+
+                def _mae_stats(arr_list, msk=None):
+                    if msk is None:
+                        per_row = np.mean([np.abs(a - yt) for a in arr_list], axis=0)
+                        bt = (draws @ np.bincount(cl_idx, weights=per_row, minlength=n_cl)) / denoms
+                        return float(per_row.mean()), bt
+                    return float(np.mean([np.mean(np.abs(a[msk] - yt[msk])) for a in arr_list])), None
+
+                p_nat = [a["pred__A0__native"].astype(np.float64) for a in seeds_arr]
+                p_ft = [a["pred__A0__manual_direct__sum3000"].astype(np.float64) for a in seeds_arr]
+                p_eq = [a["s26_equal_avg"].astype(np.float64) for a in seeds_arr]
+                p_fg = [a["pred__A0__manual_free__sum3000"].astype(np.float64) for a in seeds_arr]
+                p_is = [a["pred__A0__manual_IS__sum3000"].astype(np.float64) for a in seeds_arr]
+                p_oof = [a["pred__A0__manual_OOF__sum3000"].astype(np.float64) for a in seeds_arr]
+                p_u = [a["s26_fold_unseen"].astype(np.float64) for a in seeds_arr]
+                p_s1 = [a["s26_fold_seen1"].astype(np.float64) for a in seeds_arr]
+                p_s2 = [a["s26_fold_seen2"].astype(np.float64) for a in seeds_arr]
+
+                m_nat, bt_nat = _mae_stats(p_nat)
+                m_ft, _ = _mae_stats(p_ft)
+                m_eq, _ = _mae_stats(p_eq)
+                m_fg, bt_fg = _mae_stats(p_fg)
+                m_is, bt_is = _mae_stats(p_is)
+                m_oof, bt_oof = _mae_stats(p_oof)
+                m_u, _ = _mae_stats(p_u)
+                m_s1, _ = _mae_stats(p_s1)
+                m_s2, _ = _mae_stats(p_s2)
+
+                ci_is_nat = np.percentile(100.0 * (bt_is / bt_nat - 1.0), [2.5, 97.5])
+                ci_fg_is = np.percentile(100.0 * (bt_fg / bt_is - 1.0), [2.5, 97.5])
+                ci_oof_is = np.percentile(100.0 * (bt_oof / bt_is - 1.0), [2.5, 97.5])
+                c_row = costs_idx.loc[(base_k, assay_k)]
+
+                s26_rows.append({
+                    "base": base_k,
+                    "assay": assay_k,
+                    "n_fit": int(s0["n_fit"]),
+                    "n_test": len(yt),
+                    "n_dup": int(dup_m.sum()),
+                    "n_novscaf": int(nov_m.sum()),
+                    "mae_native": m_nat,
+                    "mae_feat": m_ft,
+                    "mae_equal_avg": m_eq,
+                    "mae_free_gamma": m_fg,
+                    "mae_gric_is": m_is,
+                    "mae_gric_oof": m_oof,
+                    "mae_native_nodup": _mae_stats(p_nat, no_dup_m)[0],
+                    "mae_feat_nodup": _mae_stats(p_ft, no_dup_m)[0],
+                    "mae_gric_is_nodup": _mae_stats(p_is, no_dup_m)[0],
+                    "mae_gric_oof_nodup": _mae_stats(p_oof, no_dup_m)[0],
+                    "mae_native_novscaf": _mae_stats(p_nat, nov_m)[0],
+                    "mae_feat_novscaf": _mae_stats(p_ft, nov_m)[0],
+                    "mae_gric_is_novscaf": _mae_stats(p_is, nov_m)[0],
+                    "rel_is_vs_nat_pct": 100.0 * (m_is / m_nat - 1.0),
+                    "ci_lo_is_vs_nat_pct": float(ci_is_nat[0]),
+                    "ci_hi_is_vs_nat_pct": float(ci_is_nat[1]),
+                    "rel_free_vs_is_pct": 100.0 * (m_fg / m_is - 1.0),
+                    "ci_lo_free_vs_is_pct": float(ci_fg_is[0]),
+                    "ci_hi_free_vs_is_pct": float(ci_fg_is[1]),
+                    "rel_oof_vs_is_pct": 100.0 * (m_oof / m_is - 1.0),
+                    "ci_lo_oof_vs_is_pct": float(ci_oof_is[0]),
+                    "ci_hi_oof_vs_is_pct": float(ci_oof_is[1]),
+                    "rel_oof_vs_seen1_pct": 100.0 * (m_u / m_s1 - 1.0),
+                    "rel_oof_vs_seen2_pct": 100.0 * (m_u / m_s2 - 1.0),
+                    "time_ratio_oof_is": float(c_row["pooled_training_time_ratio"]),
+                    "final_min_per_seed": float(c_row["final_minutes_per_seed"]),
+                    "gamma_star": float(np.mean([float(a["s26_gamma_star"]) for a in seeds_arr])),
+                    "g_free": float(np.mean([float(a["s26_g_free"]) for a in seeds_arr])),
+                })
+        pd.DataFrame(s26_rows).to_csv(out / "table_s26_grover_summary.csv", index=False)
 
 
 def _append_s18_feature_contrasts_and_summary(source, out, run, engine, plan, test, labels):
@@ -696,6 +785,66 @@ def score_chemberta(source, out):
                 "rel_ci_lo": float(r_lo), "rel_ci_hi": float(r_hi), **both_cnts,
             })
     pd.DataFrame(macro_rows).to_csv(out / "temporal_chemberta_macro.csv", index=False)
+
+    # 4. 6 Biogen published-split ChemBERTa assays matching GROVER splits (Table 9, Table S26)
+    bpub_src = source / "biogen_published"
+    if bpub_src.exists():
+        bpub_blocks = defaultdict(list)
+        for path in sorted(bpub_src.glob("*.npz")):
+            d = load_arrays(path)
+            bpub_blocks[str(d["assay"])].append(d)
+        bpub_rows = []
+        for tag in ("ep20", "valbest"):
+            for assay_k in ("HLM", "MDR1_ER", "Sol", "hPPB", "rPPB", "RLM"):
+                s_arr = five_seeds(bpub_blocks[assay_k])
+                s0 = s_arr[0]
+                yt = s0["y"].astype(np.float64)
+                canon_t = s0["canonical"]
+                dup_m = s0["own_train_overlap"].astype(bool)
+                nov_m = s0["novel_train_scaffold"].astype(bool)
+                no_dup_m = ~dup_m
+                _, cl_i = np.unique(canon_t, return_inverse=True)
+                n_cl = int(cl_i.max()) + 1
+                draws = np.random.RandomState(20261115).multinomial(n_cl, np.ones(n_cl) / n_cl, size=2000)
+                denoms = draws @ np.bincount(cl_i)
+
+                p_map = {
+                    "feature_only": [a["pred__feature_only"].astype(np.float64) for a in s_arr],
+                    **{
+                        m: [a[f"pred__{tag}__{m}"].astype(np.float64) for a in s_arr]
+                        for m in (
+                            "chemberta", "equal_avg", "weighted_avg", "concat",
+                            "free_gamma_is", "shrink_gamma_is", "clipped_gamma_is", "gric_is",
+                        )
+                    },
+                }
+                rec_b = {
+                    "protocol": tag,
+                    "assay": assay_k,
+                    "n_fit": int(s0["n_fit"]),
+                    "n_test": len(yt),
+                    "n_dup": int(dup_m.sum()),
+                    "n_novscaf": int(nov_m.sum()),
+                    "g_free": float(np.mean([float(a[f"g_free__{tag}"]) for a in s_arr])),
+                    "g_sh30": float(np.mean([float(a[f"g_sh30__{tag}"]) for a in s_arr])),
+                    "gamma_star": float(np.mean([float(a[f"gamma_star__{tag}"]) for a in s_arr])),
+                    "best_ep_mean": float(np.mean([int(a["best_ep"]) for a in s_arr])),
+                    "w_val_mean": float(np.mean([float(a[f"w_val__{tag}"]) for a in s_arr])),
+                }
+                for sfx, msk in (("", np.ones(len(yt), dtype=bool)), ("_nodup", no_dup_m), ("_novscaf", nov_m)):
+                    for m_n, plist in p_map.items():
+                        rec_b[f"mae_{m_n}{sfx}"] = float(np.mean([np.mean(np.abs(yt[msk] - p_v[msk])) for p_v in plist]))
+                row_gric = np.mean([np.abs(yt - p_v) for p_v in p_map["gric_is"]], axis=0)
+                bt_gric = (draws @ np.bincount(cl_i, weights=row_gric, minlength=n_cl)) / denoms
+                for ref_m in ("chemberta", "feature_only", "equal_avg", "weighted_avg", "free_gamma_is", "shrink_gamma_is", "concat"):
+                    row_ref = np.mean([np.abs(yt - p_v) for p_v in p_map[ref_m]], axis=0)
+                    bt_ref = (draws @ np.bincount(cl_i, weights=row_ref, minlength=n_cl)) / denoms
+                    ci_b = np.percentile(100.0 * (bt_gric / bt_ref - 1.0), [2.5, 97.5])
+                    rec_b[f"rel_gric_vs_{ref_m}_pct"] = float(100.0 * (row_gric.mean() / row_ref.mean() - 1.0))
+                    rec_b[f"ci_lo_gric_vs_{ref_m}_pct"] = float(ci_b[0])
+                    rec_b[f"ci_hi_gric_vs_{ref_m}_pct"] = float(ci_b[1])
+                bpub_rows.append(rec_b)
+        pd.DataFrame(bpub_rows).to_csv(out / "biogen_published_chemberta_summary.csv", index=False)
 
 
 SCORE = {"tdc": score_tdc, "external": score_external, "grover": score_grover,

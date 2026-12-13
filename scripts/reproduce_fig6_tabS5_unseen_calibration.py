@@ -32,6 +32,7 @@ if str(ROOT / "src") not in sys.path:
 from gric import DEFAULT_RIDGE_ALPHA, PROBABILITY_CLIP_EPS, closed_form_ridge_weights
 from recap.data.datasets import parse_datasets, parse_seeds
 from recap.data.loaders import load_features, load_labels, load_split, metric_and_task
+from recap.eval.metrics import score_metric
 from recap.paths import RESULTS_ROOT
 from reproduce_tab3_matched_and_penalties import resolve_cache_path
 
@@ -99,6 +100,9 @@ def _fit_calibration_readouts(
         "affine": ym + a_cal * (p_te - pm),
         "feature_only": pred_feat,
         "equal_avg": 0.5 * p_te + 0.5 * pred_feat,
+        "shift_equal_avg": 0.5 * (p_te + rm) + 0.5 * pred_feat,
+        "gamma_050": pred_feat + 0.50 * p_perp_te,
+        "gamma_075": pred_feat + 0.75 * p_perp_te,
         "gric": pred_gric,
         "free_gamma": pred_feat + g_free * p_perp_te,
         "clipped_gamma": pred_feat + g_clip * p_perp_te,
@@ -112,6 +116,7 @@ def run_unseen_calibration(
     datasets: list[str],
     seeds: list[int],
     output_csv: Path,
+    penalty_policy: str = "sum3000",
 ) -> None:
     """Evaluate unseen validation calibration across C in {16, 32, 64, 128, 256} (Figure 6, Table S5)."""
     key = ["source", "source_row_id"]
@@ -122,7 +127,8 @@ def run_unseen_calibration(
         first = load_split(ds, seeds[0]).sort_values(key).reset_index(drop=True)
         fit_tv = (first["source"] == "train_val").to_numpy()
         y_all = load_labels(ds, first).astype(np.float64)
-        raw = np.where(np.isfinite(load_features("all", ds, first)[0]), load_features("all", ds, first)[0], np.nan).astype(np.float64)
+        raw_f = load_features("all", ds, first)[0]
+        raw = np.where(np.isfinite(raw_f), raw_f, np.nan).astype(np.float64)
         raw_te = raw[~fit_tv]
         yt = y_all[~fit_tv]
 
@@ -149,12 +155,14 @@ def run_unseen_calibration(
                         continue
                     sub_idx = perm_va[:budget]
                     x_sub_tr, x_sub_te = _preprocess_within_draw(raw[sub_idx], raw_te)
+                    alpha_val = 3.0 * float(budget) if penalty_policy == "mean3" else DEFAULT_RIDGE_ALPHA
                     preds, g_free = _fit_calibration_readouts(
                         x_sub_tr,
                         pred_tr[sub_idx],
                         y_all[sub_idx],
                         x_sub_te,
                         pred_tr[~fit_tv],
+                        alpha=alpha_val,
                     )
                     rec: dict[str, object] = {
                         "dataset": ds,
@@ -170,6 +178,7 @@ def run_unseen_calibration(
                         arr = np.clip(arr_raw, PROBABILITY_CLIP_EPS, 1.0 - PROBABILITY_CLIP_EPS) if clf else arr_raw
                         loss_val = float(np.mean((yt - arr) ** 2)) if clf else float(np.mean(np.abs(yt - arr)))
                         rec[f"loss_{m_k}"] = loss_val
+                        rec[f"off_{m_k}"] = float(score_metric(yt, arr, metric))
                     rows.append(rec)
 
     output_csv.parent.mkdir(parents=True, exist_ok=True)
@@ -188,6 +197,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--datasets", default="all")
     parser.add_argument("--seeds", default="1:6")
     parser.add_argument(
+        "--penalty-policy",
+        choices=("sum3000", "mean3"),
+        default="sum3000",
+        help="Stage-2 penalty policy: fixed sum-loss 3000 ('sum3000') or budget-scaled 3*C ('mean3').",
+    )
+    parser.add_argument(
         "--out",
         type=Path,
         default=RESULTS_ROOT / "unseen_calibration" / "tdc_unseen_calibration.csv",
@@ -203,6 +218,7 @@ def main() -> int:
         parse_datasets(args.datasets),
         parse_seeds(args.seeds),
         args.out,
+        penalty_policy=args.penalty_policy,
     )
     return 0
 

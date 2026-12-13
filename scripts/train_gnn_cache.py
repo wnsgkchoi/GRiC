@@ -4,7 +4,7 @@
 Manuscript coverage:
     - Primary 20-epoch train+validation GCN cache (``--fit-on trainval``; Tables 2-4).
     - Nine train-only GNN architectures (``--fit-on train --backbone <name>``; Table 6).
-    - Optional three-fold out-of-fold predictions (``--with-oof``; Section 3.5, Tables S19-S24).
+    - Optional three-fold out-of-fold predictions (``--with-oof``; Section 3.5, Tables S22-S27).
 
 Example:
     python scripts/train_gnn_cache.py --datasets all --seeds 1:6 --device cuda:0

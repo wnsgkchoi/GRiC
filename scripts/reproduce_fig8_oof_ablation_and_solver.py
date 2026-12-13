@@ -21,7 +21,8 @@ Subcommands:
     grouped-oof        Run canonical-molecule-grouped internal OOF check on duplicate-bearing tasks.
     grover-train       Train six Biogen GROVER IS/OOF and wall-clock timing controls.
     grover-score       Score trained Biogen GROVER banks and report IS/OOF MAE & timing ratios.
-    solver             Verify Cholesky vs float64 L-BFGS numerical equivalence (Table S24).
+    solver             Verify Cholesky vs float64 L-BFGS numerical equivalence (Table S21).
+    gradient-linear    Compare closed-form ridge against mini-batch gradient-trained linear readouts (Table S21).
 
 Example:
     python scripts/reproduce_fig8_oof_ablation_and_solver.py epoch-damping score
@@ -811,6 +812,160 @@ def run_cholesky_vs_lbfgs_solver(
     pd.DataFrame(rows).to_csv(output_csv, index=False)
 
 
+def run_gradient_linear_comparison(
+    datasets: list[str],
+    seeds: list[int],
+    cache_version: str,
+    device_str: str,
+    output_csv: Path,
+) -> None:
+    """Compare closed-form Cholesky ridge against regularized mini-batch gradient-trained linear readouts (R3.6 / Table S21)."""
+    import torch
+
+    torch.set_num_threads(4)
+    device = torch.device(device_str)
+    wd_grid = (0.01, 0.1, 0.3, 1.0, 3.0, 10.0)
+    rows: list[dict[str, object]] = []
+
+    def train_minibatch_multi_wd(
+        x_tr_t: torch.Tensor,
+        y_tr_t: torch.Tensor,
+        x_ev_t: torch.Tensor,
+        wds: tuple[float, ...],
+        epochs: int,
+        seed_val: int,
+        x_va_t: torch.Tensor | None = None,
+        y_va_t: torch.Tensor | None = None,
+    ) -> tuple[np.ndarray, list[int], list[float]]:
+        torch.manual_seed(seed_val)
+        n_tr, d = x_tr_t.shape
+        k_w = len(wds)
+        w_param = torch.zeros((d, k_w), dtype=torch.float32, device=device, requires_grad=True)
+        b_param = torch.full((k_w,), float(y_tr_t.mean().item()), dtype=torch.float32, device=device, requires_grad=True)
+        wd_t = torch.tensor(wds, dtype=torch.float32, device=device)
+        opt = torch.optim.Adam([w_param, b_param], lr=2e-3)
+        sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=epochs, eta_min=1e-5)
+        gen = torch.Generator(device=device)
+        gen.manual_seed(seed_val)
+        best_va = np.full(k_w, np.inf, dtype=np.float64)
+        best_ep = [epochs] * k_w
+        best_w = torch.zeros_like(w_param)
+        best_b = b_param.detach().clone()
+        for ep in range(1, epochs + 1):
+            perm = torch.randperm(n_tr, generator=gen, device=device)
+            for idx_start in range(0, n_tr, 256):
+                sl = perm[idx_start : idx_start + 256]
+                opt.zero_grad(set_to_none=True)
+                pred_b = x_tr_t[sl] @ w_param + b_param
+                mse_k = ((pred_b - y_tr_t[sl, None]) ** 2).mean(dim=0)
+                reg_k = wd_t * (w_param ** 2).sum(dim=0)
+                (mse_k + reg_k).sum().backward()
+                opt.step()
+            sched.step()
+            if x_va_t is not None and y_va_t is not None:
+                with torch.no_grad():
+                    va_mse_k = ((x_va_t @ w_param + b_param - y_va_t[:, None]) ** 2).mean(dim=0).double().cpu().numpy()
+                for j in range(k_w):
+                    if va_mse_k[j] < best_va[j]:
+                        best_va[j] = float(va_mse_k[j])
+                        best_ep[j] = ep
+                        best_w[:, j] = w_param[:, j].detach()
+                        best_b[j] = b_param[j].detach()
+        use_w = best_w if x_va_t is not None else w_param.detach()
+        use_b = best_b if x_va_t is not None else b_param.detach()
+        with torch.no_grad():
+            out_ev = (x_ev_t @ use_w + use_b).double().cpu().numpy()
+        return out_ev, best_ep, best_va.tolist()
+
+    for ds in datasets:
+        metric, task = metric_and_task(ds)
+        clf = task == "classification"
+        sp0 = load_split(ds, seeds[0]).sort_values(["source", "source_row_id"]).reset_index(drop=True)
+        sp0_mi = pd.MultiIndex.from_frame(sp0[["source", "source_row_id"]])
+        x_raw_ds = load_features("all", ds, sp0)[0]
+        y_ds = load_labels(ds, sp0).astype(np.float64)
+        for seed in seeds:
+            split = load_split(ds, seed)
+            order = sp0_mi.get_indexer(pd.MultiIndex.from_frame(split[["source", "source_row_id"]]))
+            x_raw_seed = x_raw_ds[order]
+            tr_only = split["split"].eq("train").to_numpy()
+            va_only = split["split"].eq("valid").to_numpy()
+            fit = tr_only | va_only
+            test = split["split"].eq("test").to_numpy()
+            y = y_ds[order]
+            _, _, p = load_gnn_cache(cache_version, ds, seed, split, require_oof=False, fit_on="trainval")
+            scores = p.astype(np.float64)
+            if clf:
+                scores = np.clip(scores, PROBABILITY_CLIP_EPS, 1.0 - PROBABILITY_CLIP_EPS)
+            x_tv = preprocess_manual(x_raw_seed, fit).astype(np.float64)
+            x_tr_prep = preprocess_manual(x_raw_seed, tr_only).astype(np.float64)
+            target = y - scores
+
+            # 1. Exact closed-form Cholesky ridge (lambda = 3000)
+            t0 = time.perf_counter()
+            c_chol = closed_form_ridge(x_tv[fit], target[fit], x_tv[test], alpha=DEFAULT_RIDGE_ALPHA)
+            chol_sec = time.perf_counter() - t0
+            pred_chol = apply_additive(scores[test], c_chol.astype(np.float32), 1.0, task).astype(np.float64)
+
+            # 2. Validation-tuned mini-batch Adam linear layer (grid over wd + early stopping on valid)
+            x_tr_t = torch.tensor(x_tr_prep[tr_only], dtype=torch.float32, device=device)
+            y_tr_t = torch.tensor(target[tr_only], dtype=torch.float32, device=device)
+            x_va_t = torch.tensor(x_tr_prep[va_only], dtype=torch.float32, device=device)
+            y_va_t = torch.tensor(target[va_only], dtype=torch.float32, device=device)
+            t0 = time.perf_counter()
+            _, ep_list, va_list = train_minibatch_multi_wd(
+                x_tr_t, y_tr_t, x_va_t, wd_grid, epochs=80, seed_val=2000 * seed + 13, x_va_t=x_va_t, y_va_t=y_va_t
+            )
+            best_j = int(np.argmin(va_list))
+            sel_wd, sel_ep = float(wd_grid[best_j]), int(ep_list[best_j])
+
+            # 3. Refit both matched-penalty (3000 / n_fit) and validation-selected wd on fit = train+valid
+            x_fit_t = torch.tensor(x_tv[fit], dtype=torch.float32, device=device)
+            y_fit_t = torch.tensor(target[fit], dtype=torch.float32, device=device)
+            x_te_tv_t = torch.tensor(x_tv[test], dtype=torch.float32, device=device)
+            t_m0 = time.perf_counter()
+            c_mb_matched_arr, _, _ = train_minibatch_multi_wd(
+                x_fit_t, y_fit_t, x_te_tv_t, (DEFAULT_RIDGE_ALPHA / float(fit.sum()),), epochs=100, seed_val=1000 * seed + 7
+            )
+            mb_matched_sec = time.perf_counter() - t_m0
+            c_mb_matched = c_mb_matched_arr[:, 0]
+
+            c_mb_tuned_arr, _, _ = train_minibatch_multi_wd(
+                x_fit_t, y_fit_t, x_te_tv_t, (sel_wd,), epochs=max(20, sel_ep), seed_val=3000 * seed + 19
+            )
+            mb_tuned_sec = time.perf_counter() - t0 - mb_matched_sec
+            c_mb_tuned = c_mb_tuned_arr[:, 0]
+            pred_mb_matched = apply_additive(scores[test], c_mb_matched.astype(np.float32), 1.0, task).astype(np.float64)
+            pred_mb_tuned = apply_additive(scores[test], c_mb_tuned.astype(np.float32), 1.0, task).astype(np.float64)
+
+            def loss_fn(arr: np.ndarray) -> float:
+                return float(np.mean((y[test] - arr) ** 2)) if clf else float(np.mean(np.abs(y[test] - arr)))
+
+            rows.append(
+                {
+                    "dataset": ds,
+                    "seed": seed,
+                    "task": task,
+                    "metric": metric,
+                    "n_fit": int(fit.sum()),
+                    "off_cholesky": float(score_metric(y[test], pred_chol, metric)),
+                    "off_mb_matched": float(score_metric(y[test], pred_mb_matched, metric)),
+                    "off_mb_tuned": float(score_metric(y[test], pred_mb_tuned, metric)),
+                    "loss_cholesky": loss_fn(pred_chol),
+                    "loss_mb_matched": loss_fn(pred_mb_matched),
+                    "loss_mb_tuned": loss_fn(pred_mb_tuned),
+                    "max_corr_diff_matched": float(np.max(np.abs(c_chol - c_mb_matched))),
+                    "sel_wd": sel_wd,
+                    "sel_ep": sel_ep,
+                    "cholesky_ms": 1000.0 * chol_sec,
+                    "mb_matched_ms": 1000.0 * mb_matched_sec,
+                    "mb_tuned_ms": 1000.0 * mb_tuned_sec,
+                }
+            )
+    output_csv.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(rows).to_csv(output_csv, index=False)
+
+
 def parse_args() -> argparse.Namespace:
     """Parse CLI subcommands."""
     parser = argparse.ArgumentParser(
@@ -862,12 +1017,19 @@ def parse_args() -> argparse.Namespace:
     p_gs.add_argument("--jobs", type=Path, required=True)
     p_gs.add_argument("--output", type=Path, default=RESULTS_ROOT / "oof_ablation" / "grover_scores.csv")
 
-    p_sol = sub.add_parser("solver", help="Verify Cholesky vs float64 L-BFGS equivalence (Table S24).")
+    p_sol = sub.add_parser("solver", help="Verify Cholesky vs float64 L-BFGS equivalence (Table S21).")
     p_sol.add_argument("--datasets", default="all")
     p_sol.add_argument("--seeds", default="1:6")
     p_sol.add_argument("--cache-version", default="gcn_tv")
     p_sol.add_argument("--residual-source", choices=("is", "oof"), default="is")
     p_sol.add_argument("--output", type=Path, default=RESULTS_ROOT / "oof_ablation" / "solver_agreement.csv")
+
+    p_gl = sub.add_parser("gradient-linear", help="Compare Cholesky ridge vs mini-batch gradient linear layer (Table S21).")
+    p_gl.add_argument("--datasets", default="all")
+    p_gl.add_argument("--seeds", default="1:6")
+    p_gl.add_argument("--cache-version", default="gcn_tv")
+    p_gl.add_argument("--device", default="cpu")
+    p_gl.add_argument("--output", type=Path, default=RESULTS_ROOT / "oof_ablation" / "gradient_linear_comparison.csv")
 
     return parser.parse_args()
 
@@ -919,6 +1081,14 @@ def main() -> int:
             parse_seeds(args.seeds),
             args.cache_version,
             args.residual_source,
+            args.output,
+        )
+    elif args.command == "gradient-linear":
+        run_gradient_linear_comparison(
+            parse_datasets(args.datasets),
+            parse_seeds(args.seeds),
+            args.cache_version,
+            args.device,
             args.output,
         )
     return 0

@@ -3,17 +3,17 @@
 
 Manuscript coverage:
     - Main Table 6: Pure in-sample GRiC and same-split Feature-only ridge across nine
-      cached train-only GNN architectures (17.8k to 366.0k parameters) across 22 TDC tasks.
+      cached train-only GNN architectures (17.8k to 597.6k parameters) across 22 TDC tasks.
     - Supplementary Table S13: Validation-tuned strong D-MPNN add-on alongside same-split
       Feature-only ridge.
-    - Main Figure 8c & Supplementary Table S21: Official 100-epoch FH-GNN (with 6,338
+    - Main Figure 8c & Supplementary Table S24: Official 100-epoch FH-GNN (with 6,338
       upstream fingerprint features) comparing bare FH-GNN, in-sample GRiC, and 3-fold OOF.
 
 Subcommands:
     cached-backbones  Score 9 cached GNN backbones + same-split Feature-only (Table 6).
     tuned-dmpnn       Train/score validation-tuned D-MPNN + same-split Feature-only (Table S13).
     train-fhgnn       Train official upstream FH-GNN (commit 5c2a47b) on supported TDC tasks.
-    score-fhgnn       Evaluate IS and OOF GRiC on trained official FH-GNN banks (Table S21).
+    score-fhgnn       Evaluate IS and OOF GRiC on trained official FH-GNN banks (Table S24).
 
 Example:
     python scripts/reproduce_tab6_backbones_and_fhgnn.py cached-backbones --seeds 0:5
