@@ -1,4 +1,4 @@
-# GRiC: Combining Molecular Graph Predictions and Fixed Molecular Features Without Per-Endpoint Validation Tuning
+# GRiC: Residual Correction of Graph Predictions with Molecular Features Without Per-Endpoint Validation Tuning
 
 [![Release series DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21169165.svg)](https://doi.org/10.5281/zenodo.21169165)
 [![MIT license](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)

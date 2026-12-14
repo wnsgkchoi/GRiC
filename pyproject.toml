@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "gric"
 version = "1.2.0"
-description = "GRiC: Combining molecular graph predictions and fixed molecular features without per-endpoint validation tuning"
+description = "GRiC: residual correction of graph predictions with molecular features without per-endpoint validation tuning"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.11"
