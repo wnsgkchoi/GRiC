@@ -1,13 +1,13 @@
-# GRiC: Post-Hoc Residual Correction of Frozen Molecular Predictors and Its Operating Regimes in ADMET Prediction
+# GRiC: Combining Molecular Graph Predictions and Fixed Molecular Features Without Per-Endpoint Validation Tuning
 
 [![Release series DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21169165.svg)](https://doi.org/10.5281/zenodo.21169165)
 [![MIT license](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**GRiC** (**G**raph neural network **R**es**i**dual **C**orrection) adapts a frozen scalar molecular predictor by treating its prediction $p$ as a unit-weight prior mean ($\gamma = 1$) and fitting closed-form ridge regression ($\lambda = 3000$) over 2,738 standardized RDKit descriptors to in-sample residuals $r_i^{\mathrm{IS}} = y_i - p_i$. By the Frisch–Waugh–Lovell (FWL) identity,
+**GRiC** (**G**raph neural network **R**es**i**dual **C**orrection) freezes any trained upstream predictor $s$ at unit weight ($\alpha = \beta = 1$) and fits closed-form ridge regression ($\lambda_0 = 3000$) over up to 2,738 standardized RDKit descriptors to direct in-sample residuals $r_i = y_i - s_i$. By the exact Frisch–Waugh–Lovell identity (at ridge residualizer $S_\lambda$),
 
-$$\hat{y}_{\mathrm{GRiC}} = p + R_\lambda(\mathbf{y} - \mathbf{p}) \equiv R_\lambda(\mathbf{y}) + \bigl(p - R_\lambda(\mathbf{p})\bigr),$$
+$$\tilde{y}_{\mathrm{GRiC}} = s + R_{\lambda_0}(\mathbf{y} - \mathbf{s})(\mathbf{m}) \equiv R_{\lambda_0}(\mathbf{y})(\mathbf{m}) + \bigl(s - R_{\lambda_0}(\mathbf{s})(\mathbf{m})\bigr),$$
 
-GRiC requires neither upstream retraining, internal hidden embeddings, nor per-endpoint hyperparameter tuning (~30.5 ms per cached endpoint on a single CPU thread).
+GRiC requires neither upstream retraining, internal hidden embeddings $\mathbf{h}$, nor per-endpoint validation tuning (`67.3 ms` median double-precision Cholesky solve across all 22 TDC endpoints on CPU after featurization). Empirical evaluations span **42 unique ADMET assays** (22 TDC endpoints, 6 Biogen ADME assays, 5 temporal ASAP–Polaris–OpenADMET assays, and 9 blind temporal OpenADMET-ExpansionRx assays), dual TDC graph backbones (lightweight 20-epoch Kipf–Welling GCN and internal 90/10 early-stopped Canonical GCN), 9 additional cached GNN architectures, pretrained GROVER-100M, fine-tuned ChemBERTa-77M-MTR, and Official FH-GNN / Official MLFGNN 80% Train+Valid refits.
 
 ---
 
@@ -25,7 +25,7 @@ To include RDKit descriptor extraction (`compute_molecular_features`):
 python3.11 -m pip install -e ".[chem]"
 ```
 
-To run the full molecular featurization, GNN, ADMET-AI, and ChemBERTa benchmark suite:
+To run the full molecular featurization, GNN, LightGBM/CatBoost, and ChemBERTa benchmark suite:
 
 ```bash
 conda env create -f environment.yml
@@ -76,7 +76,7 @@ GRiC/
 ├── src/
 │   ├── gric/           # Primary public library (GRiC, FreeSlopeGRiC, LogitOffsetGRiC, FWL, RDKit features)
 │   └── recap/          # Core data loaders, PyTorch Geometric GNN encoders, and v1.0.1 compatibility layer
-├── scripts/            # 1:1 Table- and Figure-mapped benchmark & ablation CLI scripts (see scripts/README.md)
+├── scripts/            # Numerical experiment-reproduction CLI scripts outputting CSV/NPZ results (see scripts/README.md)
 ├── reproduce/          # CPU-only replay runner from frozen SHA-256-sealed prediction bundles (reproduce/README.md)
 ├── tests/              # Unit, numerical equivalence, and CLI integration tests
 ├── environment.yml     # Pinned benchmark Conda environment
@@ -90,9 +90,9 @@ Data, GNN caches, and generated results default to local `data/`, `cache/`, and 
 ## Reproducing Manuscript Tables and Figures
 
 - **Fast CPU replay from frozen prediction archives (~270 MB, covering `tdc`, `external`, `grover`, `expansionrx`, and `chemberta`):** See [`reproduce/README.md`](reproduce/README.md) (`python reproduce/run.py score all --input /path/to/frozen-inputs --output results/replayed`).
-- **Full end-to-end training & experiment scripts mapped to every Table and Figure:** See [`scripts/README.md`](scripts/README.md).
+- **Full end-to-end training & experiment scripts producing numerical results for every manuscript analysis:** See [`scripts/README.md`](scripts/README.md).
 
-### Minimal Single-Endpoint Example (TDC DILI, Seed 1 on CPU)
+### Single-Endpoint CLI Quickstart (TDC DILI, Seed 1)
 
 ```bash
 python scripts/prepare_tdc_data.py --datasets dili --seeds 1
@@ -100,6 +100,8 @@ python scripts/train_gnn_cache.py --datasets dili --seeds 1 --device cpu
 python scripts/reproduce_tab2_primary_benchmark.py score-gric --datasets dili --seeds 1
 python scripts/reproduce_tab2_primary_benchmark.py consolidate primary_is
 ```
+
+*Note*: The `scripts/` directory contains purely result-reproducing CLI runners (CSV/NPZ outputs, without figure-plotting or LaTeX-table generators). Several modules retain initial `v1.0.1` script filenames for API/CI compatibility; see [`scripts/README.md`](scripts/README.md) for the exact mapping to the revised manuscript (`Tables 1–7` and `Tables S1–S31`), including Canonical GCN, Official FH-GNN / Official MLFGNN 22-endpoint refits, dual-GCN exact `7:1:2` 50-draw audits, pharmacokinetic $\ln(y)$ validation-selection checks, and Dual-GCN IS ablations.
 
 ---
 

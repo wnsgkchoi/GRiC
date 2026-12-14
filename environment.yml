@@ -15,4 +15,6 @@ dependencies:
       - scipy==1.16.3
       - PyTDC==0.4.1
       - filelock==3.24.0
+      - lightgbm==4.6.0
+      - catboost==1.2.8
       - pytest==9.0.3

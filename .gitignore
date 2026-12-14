@@ -36,7 +36,7 @@
 /tests/*
 !/tests/*.py
 
-# Paper-aligned experiment reproduction scripts (1:1 mapped to Tables and Figures).
+# Paper-aligned experiment reproduction scripts (numerical results only).
 /scripts/*
 !/scripts/README.md
 !/scripts/_experiment_shards.py
@@ -49,12 +49,14 @@
 !/scripts/reproduce_tab4_direction_and_features.py
 !/scripts/reproduce_fig6_tabS5_unseen_calibration.py
 !/scripts/reproduce_tabS18_expansionrx.py
-!/scripts/reproduce_tab5_admetai.py
 !/scripts/reproduce_tab6_backbones_and_fhgnn.py
 !/scripts/reproduce_tab7_fig7_external_chemberta.py
 !/scripts/reproduce_fig8_oof_ablation_and_solver.py
 !/scripts/reproduce_fig9_fig10_boundaries_leaderboard.py
-!/scripts/reproduce_tab9_regime_diagnostics.py
+!/scripts/reproduce_canonical_gcn.py
+!/scripts/reproduce_official_fusion_22.py
+!/scripts/reproduce_val_selection_exact50.py
+!/scripts/reproduce_is_ablations_and_hpo.py
 
 # Self-contained CPU scoring replay runner and SHA-256-sealed scoring modules.
 /reproduce/*

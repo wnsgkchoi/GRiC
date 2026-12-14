@@ -112,14 +112,19 @@ def test_compute_molecular_features_five_families() -> None:
 
 
 def test_lightweight_import_without_rdkit_or_torch() -> None:
+    import os
+    from pathlib import Path
     import subprocess
     import sys
 
+    repo_src = str(Path(__file__).resolve().parents[1] / "src")
+    env = os.environ.copy()
+    env["PYTHONPATH"] = repo_src + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     code = (
         "import sys; sys.modules['rdkit'] = None; sys.modules['torch'] = None; "
         "import numpy as np; from gric import GRiC, FreeSlopeGRiC, LogitOffsetGRiC, fwl_decomposition; "
         "rng = np.random.default_rng(0); x = rng.normal(size=(20, 8)); y = rng.normal(size=20); p = 0.5 * y; "
         "out = GRiC(task='regression').fit(x, y, p).predict(x, p); assert out.shape == (20,)"
     )
-    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, check=False)
     assert proc.returncode == 0, proc.stderr

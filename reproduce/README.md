@@ -23,10 +23,10 @@ Pass an individual study name (`tdc`, `external`, `grover`, `expansionrx`, or `c
 | Study | Frozen Bundles | Replayed CSV Outputs |
 | :--- | ---: | :--- |
 | `tdc` | 110 GCN + 110 D-MPNN | Seed-level primary pure-IS and OOF metrics (`scores.csv`, `endpoint_summary.csv`), paired canonical-molecule cluster-bootstrap 95% CIs (`gcn_paired_intervals.csv`), and direct **`Table 3`** / **`Table S3`** intervals (`table_s3_summary.csv`) for `GRiC (IS)` vs. `Frozen GCN`, `Feature-only`, `Equal averaging`, `Concat`, and `Stacking (IS)`. |
-| `external` | 55 Biogen + ASAP | Seed-level MAE, MSE, and Spearman $\rho$ across all 11 external assays before and after removing canonical TDC matches, plus `table7_summary.csv` reproducing every cell of **`Table 7`** (pure-IS `GRiC` mean MAE `0.4161`, ASAP HLM `0.4050`). |
-| `grover` | 60 correction + 60 coefficient | IS/OOF correction contrasts, validation weight selection, coefficient controls, five-seed wall-clock training times (`recorded_training_times.csv`), and `table_s26_grover_summary.csv` reproducing every cell, CI, duplicate-excluded count (`11/12`), and novel-scaffold count (`10/12`) of **`Table S26`** (Sections 3.4–3.5). |
-| `expansionrx` | 90 assay–backbone–seed | Assay coverage, cell scores, original 168-row `macro_effects.csv`, extended 186-row `macro_effects_s18.csv` (including `gric_vs_feature`), and `table_s18_summary.csv` reproducing every cell of **`Table S18`** (including `Joint [h; m]: gamma=1 vs. Concat (gamma=0)`). |
-| `chemberta` | 110 TDC + 55 external + 9 temporal + 30 Biogen pub. | Seed-level metrics and canonical-molecule cluster-bootstrap 95% CIs across all 22 TDC endpoints (`tdc_chemberta_seeds.csv`, `table_s19_tdc_chemberta_intervals.csv`, `tdc_chemberta_logit_intervals.csv` for **`Table 8`** and **`Table S19`**), all 11 external Biogen/ASAP assays (`ext_chemberta_seeds.csv`, `table_s14_ext_chemberta_intervals.csv` for **`Table S14`** and **`Table S25`**), scarce unique-molecule temporal adaptation across 9 OpenADMET-ExpansionRx assays (`temporal_chemberta_assays.csv`, `temporal_chemberta_macro.csv` for **`Table S20`**), and Biogen's published splits matching GROVER (`biogen_published_chemberta_summary.csv` for **`Table 9`** and **`Table S26`**). |
+| `external` | 55 Biogen + ASAP | Seed-level MAE, MSE, and Spearman $\rho$ across all 11 external assays before and after removing canonical TDC matches, plus `table7_summary.csv` reproducing every cell of **`Table 5`** (pure-IS row) and **`Table S16`** (pure-IS `GRiC` mean MAE `0.4161`, ASAP HLM `0.4050`). |
+| `grover` | 60 correction + 60 coefficient | IS/OOF correction contrasts, validation weight selection, coefficient controls, five-seed wall-clock training times (`recorded_training_times.csv`), and `table_s26_grover_summary.csv` reproducing **`Table 5`** (GROVER row) and **`Table S25`** (`11/12` duplicate-excluded, `10/12` novel-scaffold wins). |
+| `expansionrx` | 90 assay–backbone–seed | Assay coverage, cell scores, original 168-row `macro_effects.csv`, extended 186-row `macro_effects_s18.csv` (including `gric_vs_feature`), and `table_s18_summary.csv` reproducing every cell of **`Table 5`** (ExpansionRx row) and **`Table S19`**. |
+| `chemberta` | 110 TDC + 55 external + 9 temporal + 30 Biogen pub. | Seed-level metrics and canonical-molecule cluster-bootstrap 95% CIs across all 22 TDC endpoints (`tdc_chemberta_seeds.csv`, `table_s19_tdc_chemberta_intervals.csv`, `tdc_chemberta_logit_intervals.csv` for **`Table S18`**), all 11 external Biogen/ASAP assays (`ext_chemberta_seeds.csv`, `table_s14_ext_chemberta_intervals.csv` for **`Table 5`**, **`Table S17`**, and **`Table S24`**), scarce unique-molecule temporal adaptation across 9 OpenADMET-ExpansionRx assays (`temporal_chemberta_assays.csv`, `temporal_chemberta_macro.csv` for **`Table 5`** and **`Table S20`**), and Biogen's published splits matching GROVER (`biogen_published_chemberta_summary.csv` for **`Table 5`** and **`Table S25`**). |
 
 ### Self-Contained Vendored Scoring Engines
 
@@ -67,16 +67,16 @@ python reproduce/run.py snapshot all --output /path/to/frozen-inputs
 
 ## 3. Standalone Training & Revision Experiment Entry Points
 
-All standalone revision benchmarks (`ADMET-AI v2`, `ChemBERTa-77M-MTR`, `ExpansionRx`, MoleculeNet nested budgets, FWL variance decomposition, unseen TDC label calibration, and operating-boundary controls) are implemented in PEP 8 Table/Figure-named scripts under `scripts/` (full index in [`../scripts/README.md`](../scripts/README.md)):
+All standalone numerical experiment runners (`ChemBERTa-77M-MTR`, `ExpansionRx`, Canonical GCN, Official FH-GNN / Official MLFGNN 22-endpoint refits, exact `7:1:2` 50-draw & $\ln(y)$ validation-selection audits, Dual-GCN IS ablations, CatBoost HPO, and Proposition 1–2 checks) are implemented as pure result-producing CLI scripts under `scripts/` (full index in [`../scripts/README.md`](../scripts/README.md)):
 
 ```bash
-python scripts/prepare_tdc_data.py --datasets all --seeds 1:6
-python scripts/reproduce_tab3_matched_and_penalties.py fit-matched --out results/matched
-python scripts/reproduce_tab5_admetai.py --device cuda:0 --output-dir results/admetai
+python scripts/prepare_tdc_data.py --datasets all --seeds 0:6
+python scripts/reproduce_canonical_gcn.py train --datasets all --device cuda:0
+python scripts/reproduce_val_selection_exact50.py exact-50draws --backbone gcn20 --datasets all --device cuda:0
+python scripts/reproduce_val_selection_exact50.py pk-log-50draws --datasets all --device cuda:0
+python scripts/reproduce_is_ablations_and_hpo.py is-ablations --datasets all --device cuda:0
+python scripts/reproduce_is_ablations_and_hpo.py expost-identities
 python scripts/reproduce_tab7_fig7_external_chemberta.py chemberta --device cuda:0 --output-dir results/chemberta
-python scripts/reproduce_tab7_fig7_external_chemberta.py moleculenet-budgets --device cpu
 python scripts/reproduce_tabS18_expansionrx.py self-test
-python scripts/reproduce_fig4_fig5_fwl_and_size.py fwl --matched-dir results/matched
-python scripts/reproduce_tab4_direction_and_features.py direction --matched-dir results/matched
 python scripts/reproduce_fig6_tabS5_unseen_calibration.py --matched-dir results/matched
 ```

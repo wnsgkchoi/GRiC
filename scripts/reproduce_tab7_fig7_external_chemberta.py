@@ -1,38 +1,38 @@
 #!/usr/bin/env python3
-"""Reproduce external Biogen/ASAP GCN benchmarks, MoleculeNet curves, and ChemBERTa-77M-MTR.
+"""Reproduce external Biogen/ASAP GCN benchmarks and ChemBERTa-77M-MTR experiments.
 
 Manuscript coverage:
-    - Main Table 7: 20-epoch GCN and matched readouts (Feature-only, Equal averaging,
-      Concat, GRiC) across 11 external Biogen and ASAP OpenADMET regression assays.
-    - Main Table 8 & Supplementary Table S19: Fine-tuned ChemBERTa-77M-MTR across all
-      22 TDC ADMET endpoints (pure-IS GRiC, Free-gamma, Clipped-gamma, Shrink-gamma,
+    - Main Table 5 & Supplementary Table S16: 20-epoch GCN and matched readouts
+      (Feature-only, Equal averaging, Concat, GRiC) across 11 external Biogen and
+      ASAP OpenADMET regression assays.
+    - Supplementary Table S18: Fine-tuned ChemBERTa-77M-MTR across all 22 TDC
+      ADMET endpoints (pure-IS GRiC, Free-gamma, Clipped-gamma, Shrink-gamma,
       LogitOffsetGRiC, Equal averaging, and CLS Concat with paired 95% CIs).
-    - Main Figure 7a,b & Supplementary Table S14: Fine-tuned ChemBERTa-77M-MTR across
-      all 11 external ADME assays comparing bare ChemBERTa, Feature-only, Equal averaging,
-      white-box 384-d CLS Concat, Free-gamma, Shrink-gamma, and score-only GRiC.
+    - Main Table 5 & Supplementary Table S17: Fine-tuned ChemBERTa-77M-MTR across
+      all 11 external ADME assays comparing bare ChemBERTa, Feature-only, Equal
+      averaging, white-box 384-d CLS Concat, Free-gamma, Shrink-gamma, and GRiC.
     - Supplementary Table S20: Temporal-split scarce unique-molecule adaptation
-      (C in {32, 64, 128, full}) of frozen early-campaign ChemBERTa-77M-MTR across nine
-      OpenADMET-ExpansionRx regression assays with 2,000-resample Murcko-scaffold 95% CIs.
-    - Supplementary Table S25 & Figure 8d: In-sample versus 3-fold out-of-fold residual
-      contraction on fine-tuned ChemBERTa-77M-MTR.
-    - Supplementary Figure S3: Nested fitting-budget subsampling curves (n in {100, 400, full})
-      on MoleculeNet BACE, ClinTox, and SIDER classification tasks.
+      (N_cal in {32, 64, 128, full}) of frozen early-campaign ChemBERTa-77M-MTR
+      across nine OpenADMET-ExpansionRx regression assays with 2,000-resample
+      Murcko-scaffold 95% CIs.
+    - Main Figure 7d & Supplementary Table S24: In-sample versus 3-fold out-of-fold
+      residual contraction on fine-tuned ChemBERTa-77M-MTR.
+    - Supplementary Table S25: Fine-tuned ChemBERTa-77M-MTR on Biogen's published
+      train--test splits across 6 log-scale ADME assays matching GROVER splits.
 
 Subcommands:
-    gcn-regression      Run 20-epoch GCN + matched readouts across 11 Biogen/ASAP assays (Table 7).
-    moleculenet-budgets Run BACE, ClinTox, and SIDER nested budget curves (Figure S3).
-    chemberta           Fine-tune ChemBERTa-77M-MTR and score IS, Equal-avg, Free-gamma, Shrink-gamma,
-                        Concat, and OOF across 11 external assays (Figure 7, Tables S14, S25).
-    tdc-chemberta       Fine-tune ChemBERTa-77M-MTR across 22 TDC endpoints with paired CIs (Tables 8, S19).
-    temporal-chemberta  Adapt frozen early-campaign ChemBERTa-77M-MTR across scarce unique-molecule
-                        calibration budgets on 9 OpenADMET-ExpansionRx temporal assays (Table S20).
+    gcn-regression      Run 20-epoch GCN + matched readouts across 11 Biogen/ASAP assays.
+    chemberta           Fine-tune ChemBERTa-77M-MTR and score IS, Equal-avg, Free-gamma,
+                        Shrink-gamma, Concat, and OOF across 11 external assays.
+    tdc-chemberta       Fine-tune ChemBERTa-77M-MTR across 22 TDC endpoints with paired CIs.
+    temporal-chemberta  Adapt frozen early-campaign ChemBERTa-77M-MTR across scarce
+                        unique-molecule budgets on 9 OpenADMET-ExpansionRx temporal assays.
     biogen-published-chemberta
-                        Fine-tune ChemBERTa-77M-MTR on Biogen's exact published train--test splits
-                        across 6 log-scale ADME assays matching GROVER splits (Table 9, Table S26).
+                        Fine-tune ChemBERTa-77M-MTR on Biogen's exact published splits
+                        across 6 log-scale ADME assays matching GROVER splits.
 
 Example:
     python scripts/reproduce_tab7_fig7_external_chemberta.py gcn-regression --device cuda:0
-    python scripts/reproduce_tab7_fig7_external_chemberta.py moleculenet-budgets --device cpu
     python scripts/reproduce_tab7_fig7_external_chemberta.py chemberta --device cuda:0
 """
 
@@ -49,9 +49,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from rdkit.Chem.Scaffolds import MurckoScaffold
-from scipy.stats import rankdata, spearmanr
+from scipy.stats import spearmanr
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import GroupShuffleSplit, KFold
+from sklearn.model_selection import KFold
 import torch
 import torch.nn as nn
 
@@ -60,12 +60,15 @@ if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
 from _external_datasets import (
-    MOLECULENET_BASE_URL,
-    MOLECULENET_SOURCES,
     REGRESSION_SOURCES,
     build_feature_matrix,
+    build_public_external_entries,
     canonical_smiles,
+    cluster_bootstrap_mae_ci,
     fetch_verified_file,
+    free_gamma_ridge,
+    preprocess_tensor,
+    ridge_dual_primal,
     tdc_canonical_identities,
 )
 from gric import DEFAULT_RIDGE_ALPHA, PROBABILITY_CLIP_EPS
@@ -73,13 +76,6 @@ from recap.correction.residual import apply_additive, residual_target
 from recap.encoders import gnn
 from recap.paths import DATA_ROOT, RESULTS_ROOT
 from recap.preprocess.manual import preprocess_encoder, preprocess_manual
-from reproduce_tab5_admetai import (
-    build_public_external_entries,
-    cluster_bootstrap_mae_ci,
-    free_gamma_ridge,
-    preprocess_tensor,
-    ridge_dual_primal,
-)
 
 CHEMBERTA_MODEL_ID = "DeepChem/ChemBERTa-77M-MTR"
 ASSAY_DISPLAY_NAMES: dict[tuple[str, str], str] = {
@@ -242,176 +238,6 @@ def run_external_gcn_regression(
 
     output_csv.parent.mkdir(parents=True, exist_ok=True)
     pd.DataFrame(rows).to_csv(output_csv, index=False)
-
-
-def _nested_class_order(indices: np.ndarray, labels: np.ndarray, seed: int) -> np.ndarray:
-    rng = np.random.default_rng(seed)
-    idx_arr = np.asarray(indices, dtype=int)
-    classes, counts = np.unique(labels[idx_arr], return_counts=True)
-    queues = [rng.permutation(idx_arr[labels[idx_arr] == c]) for c in classes]
-    used = np.zeros(len(classes), dtype=int)
-    order = []
-    for k in range(len(idx_arr)):
-        deficit = (k + 1) * counts / len(idx_arr) - used
-        deficit[used == counts] = -np.inf
-        cls_i = int(np.argmax(deficit))
-        order.append(int(queues[cls_i][used[cls_i]]))
-        used[cls_i] += 1
-    return np.asarray(order, dtype=int)
-
-
-def _vectorized_auroc(y: np.ndarray, predictions: np.ndarray) -> np.ndarray:
-    pos = y == 1
-    n_pos, n_neg = int(pos.sum()), int((~pos).sum())
-    ranks = rankdata(predictions, axis=-1)
-    return (ranks[..., pos].sum(axis=-1) - n_pos * (n_pos + 1) / 2.0) / (n_pos * n_neg)
-
-
-def run_moleculenet_budgets(
-    raw_dir: Path,
-    output_dir: Path,
-    datasets: list[str],
-    seeds: list[int],
-    device: str,
-) -> None:
-    """Evaluate nested MoleculeNet budgets n in {100, 400, full} (Figure S3)."""
-    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
-    torch.use_deterministic_algorithms(True, warn_only=True)
-    torch.set_num_threads(2)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    known_tdc = tdc_canonical_identities()
-    budgets = ("100", "400", "full")
-    policies = ("sum3000", "mean3")
-    methods = ("gric", "gric_oof", "gnn", "concat")
-
-    for dataset in datasets:
-        fname, smi_col, tgt_col, digest = MOLECULENET_SOURCES[dataset]
-        csv_path = fetch_verified_file(raw_dir, fname, MOLECULENET_BASE_URL + fname, digest)
-        raw = pd.read_csv(csv_path, usecols=[smi_col, tgt_col])
-        cand = pd.DataFrame(
-            {
-                "drug": raw[smi_col].map(canonical_smiles),
-                "y": pd.to_numeric(raw[tgt_col], errors="coerce"),
-            }
-        ).dropna(subset=["drug"])
-        cand = cand[cand["y"].isin([0, 1])].copy()
-        conflicts = cand.groupby("drug")["y"].nunique().loc[lambda x: x > 1].index
-        frame = cand.loc[~cand["drug"].isin(conflicts)].drop_duplicates("drug").reset_index(drop=True)
-        frame["y"] = frame["y"].astype(int)
-        frame["scaffold"] = [
-            MurckoScaffold.MurckoScaffoldSmiles(smiles=d, includeChirality=False) or f"acyclic:{d}"
-            for d in frame["drug"]
-        ]
-
-        dev_idx, test_idx = next(
-            GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=1729).split(
-                frame, groups=frame["scaffold"]
-            )
-        )
-        features = build_feature_matrix(frame["drug"].to_numpy())
-
-        def predict_budget(fit_rows: np.ndarray, seed: int) -> np.ndarray:
-            rows = np.r_[fit_rows, test_idx]
-            sub = frame.iloc[rows].reset_index(drop=True)
-            n_fit = len(fit_rows)
-            valid_mask = np.arange(len(rows)) < n_fit
-            labels = np.where(valid_mask, sub["y"], 0).astype(np.float32)
-            graphs = [gnn._mol_to_graph(s, y_v) for s, y_v in zip(sub["drug"], labels)]
-            cfg = gnn.GnnConfig(dataset=dataset, seed=seed, epochs=20, device=device)
-            idx_fit = np.arange(n_fit)
-            torch.manual_seed(seed)
-            q = np.zeros(n_fit, dtype=np.float32)
-            for tr_f, ho_f in gnn._oof_splits(cfg, sub, labels, idx_fit, "classification"):
-                m_f = gnn._fit_model(graphs, tr_f, cfg, "classification")
-                q[ho_f] = gnn._predict(m_f, graphs, ho_f, cfg, "classification")
-            m_full = gnn._fit_model(graphs, idx_fit, cfg, "classification")
-            p = np.clip(
-                gnn._predict(m_full, graphs, np.arange(len(rows)), cfg, "classification"),
-                PROBABILITY_CLIP_EPS,
-                1.0 - PROBABILITY_CLIP_EPS,
-            )
-            h = gnn._embed(m_full, graphs, np.arange(len(rows)), cfg)
-            manual = preprocess_manual(features[rows], valid_mask)
-            joint = np.column_stack([preprocess_encoder(h, valid_mask), manual])
-            yf = labels[:n_fit].astype(np.float64)
-            out_pols = []
-            for alpha in (DEFAULT_RIDGE_ALPHA, 3.0 * n_fit):
-                def corr_fn(base_f: np.ndarray) -> np.ndarray:
-                    delta = (
-                        Ridge(alpha=alpha)
-                        .fit(manual[:n_fit], residual_target(yf, base_f))
-                        .predict(manual[n_fit:])
-                        .astype(np.float32)
-                    )
-                    return apply_additive(p[n_fit:], delta, 1.0, "classification")
-
-                concat = Ridge(alpha=alpha).fit(joint[:n_fit], yf).predict(joint[n_fit:]).astype(np.float32)
-                out_pols.append(
-                    [
-                        corr_fn(p[:n_fit]),
-                        corr_fn(np.clip(q, PROBABILITY_CLIP_EPS, 1.0 - PROBABILITY_CLIP_EPS)),
-                        p[n_fit:],
-                        np.clip(concat, PROBABILITY_CLIP_EPS, 1.0 - PROBABILITY_CLIP_EPS),
-                    ]
-                )
-            return np.asarray(out_pols)
-
-        per_seed = []
-        for seed in seeds:
-            order = _nested_class_order(dev_idx, frame["y"].to_numpy(), seed)
-            per_seed.append(
-                [predict_budget(order[: int(b)] if b != "full" else order, seed) for b in budgets]
-            )
-        pred_arr = np.stack(per_seed, axis=1)
-        test_frame = frame.iloc[test_idx]
-        overlap_mask = test_frame["drug"].isin(known_tdc).to_numpy()
-
-        score_rows, effect_rows = [], []
-        for subset, take in (("all", np.ones(len(test_frame), dtype=bool)), ("exclude_tdc", ~overlap_mask)):
-            yt = test_frame["y"].to_numpy()[take]
-            vals = pred_arr[..., take]
-            obs = _vectorized_auroc(yt, vals)
-            delta = obs[..., :1] - obs[..., 1:]
-
-            scaf = test_frame["scaffold"].to_numpy()[take]
-            groups = [np.flatnonzero(scaf == k) for k in sorted(set(scaf))]
-            rng = np.random.default_rng(1729)
-            reps = []
-            for _ in range(1000):
-                draw = np.concatenate([groups[i] for i in rng.integers(len(groups), size=len(groups))])
-                if 0 < yt[draw].sum() < len(draw):
-                    sc_b = _vectorized_auroc(yt[draw], vals[..., draw])
-                    reps.append((sc_b[..., :1] - sc_b[..., 1:]).mean(axis=1))
-            boot = np.stack(reps)
-
-            for bi, bud in enumerate(budgets):
-                for ri, pol in enumerate(policies):
-                    for si, seed in enumerate(seeds):
-                        for mi, m_name in enumerate(methods):
-                            score_rows.append((dataset, subset, bud, seed, pol, m_name, float(obs[bi, si, ri, mi])))
-                    for mi, comp in enumerate(methods[1:]):
-                        pairs = [(bud, delta[bi, :, ri, mi], boot[:, bi, ri, mi])]
-                        if bud != "full":
-                            pairs.append(
-                                (
-                                    f"{bud}-full",
-                                    delta[bi, :, ri, mi] - delta[-1, :, ri, mi],
-                                    boot[:, bi, ri, mi] - boot[:, -1, ri, mi],
-                                )
-                            )
-                        for lbl, eff, drw in pairs:
-                            lo, hi = np.quantile(drw, [0.025, 0.975])
-                            effect_rows.append(
-                                (dataset, subset, lbl, pol, comp, float(eff.mean()), float(lo), float(hi), len(drw))
-                            )
-
-        pd.DataFrame(
-            score_rows, columns=["dataset", "subset", "budget", "seed", "policy", "method", "auroc"]
-        ).to_csv(output_dir / f"{dataset}_scores.csv", index=False)
-        pd.DataFrame(
-            effect_rows,
-            columns=["dataset", "subset", "budget", "policy", "comparator", "mean", "ci_lower", "ci_upper", "n_bootstrap"],
-        ).to_csv(output_dir / f"{dataset}_contrasts.csv", index=False)
 
 
 class _ChemBERTaRegressor(nn.Module):
@@ -1347,7 +1173,7 @@ def parse_args() -> argparse.Namespace:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_reg = sub.add_parser("gcn-regression", help="Run 20-ep GCN + readouts on 11 Biogen/ASAP assays (Table 7).")
+    p_reg = sub.add_parser("gcn-regression", help="Run 20-ep GCN + readouts on 11 Biogen/ASAP assays (Table 5, Table S16).")
     p_reg.add_argument("--raw-dir", type=Path, default=DATA_ROOT / "external_regression")
     p_reg.add_argument("--graph-dir", type=Path, default=None)
     p_reg.add_argument("--output", type=Path, default=RESULTS_ROOT / "external_adme" / "gcn_regression.csv")
@@ -1356,14 +1182,7 @@ def parse_args() -> argparse.Namespace:
     p_reg.add_argument("--seeds", type=int, nargs="+", default=list(range(1, 6)))
     p_reg.add_argument("--device", default="cpu")
 
-    p_mol = sub.add_parser("moleculenet-budgets", help="Run BACE/ClinTox/SIDER nested budget curves (Figure S3).")
-    p_mol.add_argument("--raw-dir", type=Path, default=DATA_ROOT / "external_classification")
-    p_mol.add_argument("--output-dir", type=Path, default=RESULTS_ROOT / "external_adme" / "moleculenet")
-    p_mol.add_argument("--dataset", choices=(*MOLECULENET_SOURCES, "all"), default="all")
-    p_mol.add_argument("--seeds", type=int, nargs="+", default=list(range(1, 6)))
-    p_mol.add_argument("--device", default="cpu")
-
-    p_cb = sub.add_parser("chemberta", help="Fine-tune ChemBERTa-77M-MTR across 11 assays (Fig 7, Tables S14, S25).")
+    p_cb = sub.add_parser("chemberta", help="Fine-tune ChemBERTa-77M-MTR across 11 assays (Table 5, Fig 7d, Tables S17, S24).")
     p_cb.add_argument("--raw-dir", type=Path, default=DATA_ROOT / "external_regression")
     p_cb.add_argument("--b2-inputs", type=Path, default=None)
     p_cb.add_argument("--model-id", default=CHEMBERTA_MODEL_ID)
@@ -1414,9 +1233,6 @@ def main() -> int:
             args.device,
             args.output,
         )
-    elif args.command == "moleculenet-budgets":
-        ds_list = list(MOLECULENET_SOURCES) if args.dataset == "all" else [args.dataset]
-        run_moleculenet_budgets(args.raw_dir, args.output_dir, ds_list, args.seeds, args.device)
     elif args.command == "chemberta":
         run_chemberta_benchmark(
             args.raw_dir,

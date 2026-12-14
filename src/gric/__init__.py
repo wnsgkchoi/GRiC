@@ -38,7 +38,7 @@ from gric.features import (
     compute_molecular_features,
 )
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 __all__ = [
     "DEFAULT_RIDGE_ALPHA",

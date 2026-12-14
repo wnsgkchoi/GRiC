@@ -20,12 +20,14 @@ PUBLIC_CLI_SCRIPTS: tuple[str, ...] = (
     "reproduce_tab4_direction_and_features.py",
     "reproduce_fig6_tabS5_unseen_calibration.py",
     "reproduce_tabS18_expansionrx.py",
-    "reproduce_tab5_admetai.py",
     "reproduce_tab6_backbones_and_fhgnn.py",
     "reproduce_tab7_fig7_external_chemberta.py",
     "reproduce_fig8_oof_ablation_and_solver.py",
     "reproduce_fig9_fig10_boundaries_leaderboard.py",
-    "reproduce_tab9_regime_diagnostics.py",
+    "reproduce_canonical_gcn.py",
+    "reproduce_official_fusion_22.py",
+    "reproduce_val_selection_exact50.py",
+    "reproduce_is_ablations_and_hpo.py",
 )
 
 
@@ -35,6 +37,33 @@ def test_scripts_directory_contains_only_clean_snake_case_files() -> None:
     assert py_files == expected
     for name in py_files:
         assert not name.startswith("Revision_"), f"Legacy Revision_ prefix found: {name}"
+
+
+def test_public_scripts_are_standalone_result_only() -> None:
+    forbidden_tokens = (
+        "/data2/" + "choi0425",
+        "writing_" + "progress/",
+        "Revision" + "/",
+        "matplot" + "lib",
+        "py" + "plot",
+        "save" + "fig",
+        "\\begin{" + "table}",
+        "ADMET" + "-AI",
+        "admet_" + "ai",
+        "moleculenet-" + "budgets",
+    )
+    allowed_expansionrx_manifest_key = "Revision/" + "phase_1/anchor_label_budget_20261119/"
+    for py_path in sorted(SCRIPTS_DIR.glob("*.py")):
+        lines = py_path.read_text(encoding="utf-8").splitlines()
+        for lineno, line in enumerate(lines, 1):
+            for token in forbidden_tokens:
+                if (
+                    token == "Revision" + "/"
+                    and py_path.name == "reproduce_tabS18_expansionrx.py"
+                    and allowed_expansionrx_manifest_key in line
+                ):
+                    continue
+                assert token not in line, f"Forbidden token {token!r} found in {py_path.name}:{lineno}"
 
 
 @pytest.mark.parametrize("script_name", PUBLIC_CLI_SCRIPTS)
