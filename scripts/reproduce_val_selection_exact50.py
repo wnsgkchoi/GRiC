@@ -1,30 +1,5 @@
 #!/usr/bin/env python3
-"""Reproduce exact 7:1:2 Murcko-scaffold 50-draw validation-selection and PK log audits.
-
-Manuscript coverage:
-    - Main Figure 3a–c, e & Supplementary Table S31 (Panel A): Exact 7:1:2
-      (val_frac=0.125) M=50 Murcko-scaffold validation-selection audit (or M=20
-      on the six largest Canonical GCN cohorts) across all 22 TDC endpoints on both
-      20-epoch GCN and internal 90/10 early-stopped Canonical GCN, reporting both
-      70% train-only and symmetric 80% Train+Valid refits.
-    - Supplementary Table S31 (Panel C): Exact 7:1:2 Murcko-scaffold 50-draw
-      validation-selection audit under standard parameter-free ln(max(y, 1e-6))
-      pharmacokinetic target scaling across the four positive Small-Reg-5 PK endpoints
-      (VDss, Half-life, CL-Micro, CL-Hepato) for 20-epoch GCN and Canonical GCN.
-    - Supplementary Table S31 (Panel B): Murcko-scaffold split diversity audit across
-      22 TDC datasets and VDss / Half-life target/residual transformation curves vs
-      lambda_0=3000 plateau.
-
-Subcommands:
-    exact-50draws   Run 7:1:2 Murcko-scaffold 50-draw audit on gcn20 or canonical GCN.
-    pk-log-50draws  Run 7:1:2 50-draw ln(y) audit on the 4 positive PK Small-Reg-5 tasks.
-    vdss-kurtosis   Run scaffold diversity audit and VDss/Half-life transform plateau checks.
-
-Example:
-    python scripts/reproduce_val_selection_exact50.py exact-50draws --backbone gcn20 --datasets all --device cuda:0
-    python scripts/reproduce_val_selection_exact50.py pk-log-50draws --datasets all --device cuda:0
-    python scripts/reproduce_val_selection_exact50.py vdss-kurtosis --device cuda:0
-"""
+"""Evaluate scaffold partitions, penalty sensitivity and outcome transformations (Figures S3–S4 and Tables S31, S42 and S43)."""
 
 from __future__ import annotations
 
@@ -1103,7 +1078,7 @@ def run_scaffold_diversity_audit(output_dir: Path) -> pd.DataFrame:
 
 
 def run_vdss_kurtosis_plateau(canonical_cache_dir: Path, output_dir: Path, dev: torch.device) -> pd.DataFrame:
-    """Evaluate raw, log(y), and train-only Rank-Gauss transforms vs lambda=3000 plateau (Table S31 Panel B)."""
+    """Evaluate raw, log(y), and train-only Rank-Gauss transforms vs lambda=3000 plateau."""
     lam_grid = np.logspace(1.5, 5.5, 17)
     lam_grid = np.array(
         sorted(list(set(np.round(lam_grid, 4)) | {30.0, 100.0, 300.0, 1000.0, 3000.0, 10000.0, 30000.0, 100000.0}))
@@ -1188,7 +1163,7 @@ def parse_args() -> argparse.Namespace:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_ex = sub.add_parser("exact-50draws", help="Run exact 7:1:2 Murcko-scaffold 50-draw audit (Fig 3a-c,e, Table S31 Panel A).")
+    p_ex = sub.add_parser("exact-50draws", help="Run exact 7:1:2 Murcko-scaffold 50-draw audit.")
     p_ex.add_argument("--backbone", choices=("gcn20", "canonical"), default="gcn20")
     p_ex.add_argument("--datasets", default="all")
     p_ex.add_argument("--m-draws", type=int, default=0, help="Override draw count (default: 50, or 20 on 6 largest Canonical sets).")
@@ -1196,13 +1171,13 @@ def parse_args() -> argparse.Namespace:
     p_ex.add_argument("--device", default="cuda:0")
     p_ex.add_argument("--verify-only", action="store_true")
 
-    p_pk = sub.add_parser("pk-log-50draws", help="Run exact 7:1:2 50-draw ln(y) PK audit (Table S31 Panel C).")
+    p_pk = sub.add_parser("pk-log-50draws", help="Run exact 7:1:2 50-draw ln(y) PK audit.")
     p_pk.add_argument("--datasets", default="all", help="Comma-separated PK endpoints or 'all'.")
     p_pk.add_argument("--backbones", nargs="+", choices=("gcn20", "canonical"), default=["gcn20", "canonical"])
     p_pk.add_argument("--output-dir", type=Path, default=RESULTS_ROOT / "pk_log_exact50")
     p_pk.add_argument("--device", default="cuda:0")
 
-    p_vk = sub.add_parser("vdss-kurtosis", help="Run scaffold diversity audit and VDss/Half-life transform checks (Table S31 Panel B).")
+    p_vk = sub.add_parser("vdss-kurtosis", help="Run scaffold diversity audit and VDss/Half-life transform checks.")
     p_vk.add_argument("--canonical-cache-dir", type=Path, default=CACHE_ROOT / "canonical_gcn")
     p_vk.add_argument("--output-dir", type=Path, default=RESULTS_ROOT / "vdss_kurtosis")
     p_vk.add_argument("--device", default="cuda:0")

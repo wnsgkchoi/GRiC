@@ -1,27 +1,5 @@
 #!/usr/bin/env python3
-"""Reproduce target-skewness log-target refits, probability clipping / logit offsets, and leaderboard checks.
-
-Manuscript coverage:
-    - Main Figure 9a,b & Supplementary Table S15: Exploratory regression target excess
-      kurtosis association with validation-optimal lambda* (rho=0.82, p=0.007) and
-      natural-log target (ln y) refits across the four positive Spearman endpoints
-      (VDss, Half-life, CL-Micro, CL-Hepato) for pure-IS GRiC, Stacking (IS), Concat,
-      and Feature-only.
-    - Main Figure 10a,b & Supplementary Table S16: Binary probability-space clipping
-      frequencies and L2-penalized BCE logit-offset controls (:class:`LogitOffsetGRiC`,
-      both fixed lambda=3000 and validation-selected lambda) across all 13 binary TDC tasks.
-    - Supplementary Table S17: Comparison of five-seed GRiC test means against the
-      dated 2 July 2026 TDC ADMET leaderboard snapshot.
-
-Subcommands:
-    kurtosis-and-log  Run regression kurtosis correlation and ln(y) target refits (Fig 9, Table S15).
-    logit-offset      Run probability clipping and LogitOffsetGRiC controls (Fig 10, Table S16).
-    leaderboard       Compare primary GRiC scores against the 2026-07-02 leaderboard snapshot (Table S17).
-
-Example:
-    python scripts/reproduce_fig9_fig10_boundaries_leaderboard.py kurtosis-and-log --matched-dir results/matched
-    python scripts/reproduce_fig9_fig10_boundaries_leaderboard.py logit-offset --matched-dir results/matched
-"""
+"""Assess outcome transformations and clipping, and compare published scores (Table 9 and Tables S11, S13 and S40)."""
 
 from __future__ import annotations
 
@@ -46,7 +24,7 @@ from recap.eval.calibration import brier_score, ece
 from recap.eval.metrics import LOWER_IS_BETTER, aligned, score_metric
 from recap.paths import RESULTS_ROOT
 from recap.preprocess.manual import preprocess_encoder, preprocess_manual
-from reproduce_tab3_matched_and_penalties import (
+from matched_controls import (
     PENALTY_GRID,
     fit_ridge_grid,
     load_aligned_gcn_cache,
@@ -71,7 +49,7 @@ def run_kurtosis_and_log_targets(
     seeds: list[int],
     output_dir: Path,
 ) -> None:
-    """Compute regression kurtosis vs lambda* (Fig 9a) and ln(y) refits (Fig 9b, Table S15)."""
+    """Compute regression kurtosis vs lambda* and ln(y) refits."""
     output_dir.mkdir(parents=True, exist_ok=True)
 
     if matched_dir is not None and matched_dir.exists():
@@ -173,7 +151,7 @@ def run_clipping_and_logit_offsets(
     seeds: list[int],
     output_csv: Path,
 ) -> None:
-    """Evaluate binary probability clipping and fixed/tuned LogitOffsetGRiC (Fig 10, Table S16)."""
+    """Evaluate binary probability clipping and fixed/tuned LogitOffsetGRiC."""
     rows: list[dict[str, object]] = []
     for ds in datasets:
         metric, task = metric_and_task(ds)
@@ -256,7 +234,7 @@ def run_leaderboard_comparison(
     score_paths: list[Path],
     output_csv: Path,
 ) -> None:
-    """Compare five-seed GRiC means against the dated 2026-07-02 TDC leaderboard snapshot (Table S17)."""
+    """Compare five-seed GRiC means against the dated 2026-07-02 TDC leaderboard snapshot."""
     files = [f for p in score_paths for f in (sorted(p.glob("*.csv")) if p.is_dir() else [p])]
     scores = pd.concat((pd.read_csv(f) for f in files), ignore_index=True)
     summary = (
@@ -284,19 +262,19 @@ def parse_args() -> argparse.Namespace:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_log = sub.add_parser("kurtosis-and-log", help="Run kurtosis analysis and ln(y) refits (Fig 9, Table S15).")
+    p_log = sub.add_parser("kurtosis-and-log", help="Run kurtosis analysis and ln(y) refits.")
     p_log.add_argument("--matched-dir", type=Path, default=RESULTS_ROOT / "matched")
     p_log.add_argument("--datasets", default=",".join(POSITIVE_SPEARMAN_ENDPOINTS))
     p_log.add_argument("--seeds", default="1:6")
     p_log.add_argument("--out-dir", type=Path, default=RESULTS_ROOT / "boundaries")
 
-    p_lgt = sub.add_parser("logit-offset", help="Run probability clipping and LogitOffsetGRiC (Fig 10, Table S16).")
+    p_lgt = sub.add_parser("logit-offset", help="Run probability clipping and LogitOffsetGRiC.")
     p_lgt.add_argument("--matched-dir", type=Path, default=RESULTS_ROOT / "matched")
     p_lgt.add_argument("--datasets", default="all")
     p_lgt.add_argument("--seeds", default="1:6")
     p_lgt.add_argument("--out", type=Path, default=RESULTS_ROOT / "boundaries" / "clipping_and_logit.csv")
 
-    p_lb = sub.add_parser("leaderboard", help="Compare GRiC against 2026-07-02 TDC leaderboard (Table S17).")
+    p_lb = sub.add_parser("leaderboard", help="Compare GRiC against 2026-07-02 TDC leaderboard.")
     p_lb.add_argument("--snapshot", type=Path, required=True)
     p_lb.add_argument("--scores", type=Path, nargs="+", required=True)
     p_lb.add_argument("--out", type=Path, default=RESULTS_ROOT / "boundaries" / "leaderboard.csv")

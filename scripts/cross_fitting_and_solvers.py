@@ -1,33 +1,5 @@
 #!/usr/bin/env python3
-"""Reproduce in-sample vs out-of-fold ablations, epoch contraction, GROVER, and solver checks.
-
-Manuscript coverage:
-    - Main Figure 8a,b & Supplementary Table S20: Multi-epoch self-damping sweep across
-      {10, 20, 30, 40, 50, 100} epochs for train-only 2-layer GCN and 4-layer D-MPNN
-      (1,320 models), measuring RMS_IS / RMS_OOF, ||c_IS|| / ||c_OOF||, test loss, and
-      same-split Feature-only ridge.
-    - Supplementary Table S19: Direct in-sample versus 3-fold OOF residual targets and
-      within-endpoint seed SD ratios on the primary 20-epoch GCN.
-    - Supplementary Table S23: Cross-fitting fold-count sensitivity K in {3, 5, 10}.
-    - Results Section 3.5 OOF confounder checks: Canonical-molecule-grouped internal OOF
-      folds (BBB, CL-Hepato, PPBR) and six-assay Biogen GROVER OOF & timing controls.
-    - Supplementary Table S24: Numerical solver verification comparing closed-form
-      Cholesky ridge against full-batch float64 PyTorch L-BFGS.
-
-Subcommands:
-    primary-is-vs-oof  Compare IS vs 3-fold OOF on primary 20-epoch GCN (Table S19).
-    epoch-damping      Build or score {10..100}-epoch GCN & D-MPNN contraction (Fig 8a,b, Table S20).
-    k-sensitivity      Run K in {3, 5, 10} OOF fold-count sensitivity (Table S23).
-    grouped-oof        Run canonical-molecule-grouped internal OOF check on duplicate-bearing tasks.
-    grover-train       Train six Biogen GROVER IS/OOF and wall-clock timing controls.
-    grover-score       Score trained Biogen GROVER banks and report IS/OOF MAE & timing ratios.
-    solver             Verify Cholesky vs float64 L-BFGS numerical equivalence (Table S21).
-    gradient-linear    Compare closed-form ridge against mini-batch gradient-trained linear readouts (Table S21).
-
-Example:
-    python scripts/reproduce_fig8_oof_ablation_and_solver.py epoch-damping score
-    python scripts/reproduce_fig8_oof_ablation_and_solver.py solver --residual-source oof
-"""
+"""Compare cross-fitting, checkpoint and solver choices (Table 8, Tables S10 and S21–S22, Methods S2)."""
 
 from __future__ import annotations
 
@@ -126,7 +98,7 @@ def run_primary_is_vs_oof(
     seeds: list[int],
     output_csv: Path,
 ) -> None:
-    """Compare pure in-sample GRiC against 3-fold OOF GRiC on the 20-epoch GCN (Table S19)."""
+    """Compare pure in-sample GRiC against 3-fold OOF GRiC on the 20-epoch GCN."""
     rows: list[dict[str, object]] = []
     for ds in datasets:
         metric, task = metric_and_task(ds)
@@ -205,7 +177,7 @@ def score_epoch_damping_contraction(
     seeds: list[int],
     output_csv: Path,
 ) -> None:
-    """Score IS, OOF, and same-split Feature-only contraction across epochs (Fig 8a,b, Table S20)."""
+    """Score IS, OOF, and same-split Feature-only contraction across epochs."""
     rows: list[dict[str, object]] = []
     for ds in datasets:
         metric, task = metric_and_task(ds)
@@ -286,7 +258,7 @@ def run_k_fold_sensitivity(
     device: str,
     output_csv: Path,
 ) -> None:
-    """Evaluate K in {3, 5, 10} OOF cross-fitting fold-count sensitivity (Table S23)."""
+    """Evaluate K in {3, 5, 10} OOF cross-fitting fold-count sensitivity."""
     import torch
 
     output_csv.parent.mkdir(parents=True, exist_ok=True)
@@ -733,7 +705,7 @@ def run_cholesky_vs_lbfgs_solver(
     residual_source: str,
     output_csv: Path,
 ) -> None:
-    """Verify numerical agreement between Cholesky ridge and float64 L-BFGS (Table S24)."""
+    """Verify numerical agreement between Cholesky ridge and float64 L-BFGS."""
     import torch
 
     torch.set_num_threads(1)
@@ -819,7 +791,7 @@ def run_gradient_linear_comparison(
     device_str: str,
     output_csv: Path,
 ) -> None:
-    """Compare closed-form Cholesky ridge against regularized mini-batch gradient-trained linear readouts (R3.6 / Table S21)."""
+    """Compare closed-form Cholesky ridge against regularized mini-batch gradient-trained linear readouts (Methods S2)."""
     import torch
 
     torch.set_num_threads(4)
@@ -974,13 +946,13 @@ def parse_args() -> argparse.Namespace:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_p = sub.add_parser("primary-is-vs-oof", help="Direct IS vs 3-fold OOF on primary GCN (Table S19).")
+    p_p = sub.add_parser("primary-is-vs-oof", help="Direct IS vs 3-fold OOF on primary GCN.")
     p_p.add_argument("--cache-version", default="gcn_tv")
     p_p.add_argument("--datasets", default="all")
     p_p.add_argument("--seeds", default="1:6")
     p_p.add_argument("--out", type=Path, default=RESULTS_ROOT / "oof_ablation" / "primary_is_vs_oof.csv")
 
-    p_ep = sub.add_parser("epoch-damping", help="Build or score {10..100}-epoch GCN/D-MPNN contraction (Fig 8, Table S20).")
+    p_ep = sub.add_parser("epoch-damping", help="Build or score {10..100}-epoch GCN/D-MPNN contraction.")
     p_ep.add_argument("stage", choices=("build", "score"))
     p_ep.add_argument("--datasets", default="all")
     p_ep.add_argument("--seeds", default="0:5")
@@ -989,7 +961,7 @@ def parse_args() -> argparse.Namespace:
     p_ep.add_argument("--shard", default="0/1")
     p_ep.add_argument("--out", type=Path, default=RESULTS_ROOT / "oof_ablation" / "epoch_self_damping.csv")
 
-    p_k = sub.add_parser("k-sensitivity", help="Run K in {3, 5, 10} OOF fold sensitivity (Table S23).")
+    p_k = sub.add_parser("k-sensitivity", help="Run K in {3, 5, 10} OOF fold sensitivity.")
     p_k.add_argument("--datasets", default=",".join(KSENS_DATASETS))
     p_k.add_argument("--seeds", default="1:6")
     p_k.add_argument("--device", default="cuda:0")
@@ -1017,14 +989,14 @@ def parse_args() -> argparse.Namespace:
     p_gs.add_argument("--jobs", type=Path, required=True)
     p_gs.add_argument("--output", type=Path, default=RESULTS_ROOT / "oof_ablation" / "grover_scores.csv")
 
-    p_sol = sub.add_parser("solver", help="Verify Cholesky vs float64 L-BFGS equivalence (Table S21).")
+    p_sol = sub.add_parser("solver", help="Verify Cholesky vs float64 L-BFGS equivalence.")
     p_sol.add_argument("--datasets", default="all")
     p_sol.add_argument("--seeds", default="1:6")
     p_sol.add_argument("--cache-version", default="gcn_tv")
     p_sol.add_argument("--residual-source", choices=("is", "oof"), default="is")
     p_sol.add_argument("--output", type=Path, default=RESULTS_ROOT / "oof_ablation" / "solver_agreement.csv")
 
-    p_gl = sub.add_parser("gradient-linear", help="Compare Cholesky ridge vs mini-batch gradient linear layer (Table S21).")
+    p_gl = sub.add_parser("gradient-linear", help="Compare Cholesky ridge vs mini-batch gradient linear layer.")
     p_gl.add_argument("--datasets", default="all")
     p_gl.add_argument("--seeds", default="1:6")
     p_gl.add_argument("--cache-version", default="gcn_tv")

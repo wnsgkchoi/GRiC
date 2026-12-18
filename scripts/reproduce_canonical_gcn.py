@@ -1,29 +1,5 @@
 #!/usr/bin/env python3
-"""Reproduce Canonical GCN training, 22-endpoint evaluation, and Small-Clf-8 sensitivity checks.
-
-Manuscript coverage:
-    - Main Tables 2, 4, 6, 7 & Supplementary Tables S27, S28: 77-d Canonical GCN
-      (DGL-LifeSci-style atom features, 3-layer residual GCN + BatchNorm +
-      mean+max pooling, internal 90/10 early stopping and 70% val-ES, train-only
-      target scaling) across all 22 TDC ADMET endpoints x 5 seeds.
-    - Supplementary Table S30: Exploratory Small-Clf-8 score-compression and
-      regularization sensitivity audit (probabilistically regularized Canonical GCN,
-      small-capacity regularized variant, 3-fold OOF residual target, logit residual,
-      penalized BCE LogitOffset, and score-divider sweeps T in {2, 4, 8}).
-
-Subcommands:
-    train              Train and cache 77-d Canonical GCN (val_es, clean_es, and epoch
-                       snapshots {20, 40, 60, 80, 100}) across TDC endpoints and seeds.
-    analyze            Evaluate 22-endpoint Canonical GCN + linear combiners and
-                       validation-size sensitivity across cached checkpoints.
-    alpha-sensitivity  Run Small-Clf-8 score-compression and regularization sensitivity
-                       controls (Supplementary Table S30).
-
-Example:
-    python scripts/reproduce_canonical_gcn.py train --datasets all --device cuda:0
-    python scripts/reproduce_canonical_gcn.py analyze
-    python scripts/reproduce_canonical_gcn.py alpha-sensitivity --datasets all --device cuda:0
-"""
+"""Fit Canonical GCN and assess the effect of checkpoint choice and logit compression (Table 5, Figure S1 and Tables S27–S30)."""
 
 from __future__ import annotations
 
@@ -1553,7 +1529,7 @@ def parse_args() -> argparse.Namespace:
     p_an.add_argument("--t1-endpoint-csv", type=Path, default=RESULTS_ROOT / "val_regimes" / "t1_endpoint_means.csv")
     p_an.add_argument("--workers", type=int, default=8)
 
-    p_al = sub.add_parser("alpha-sensitivity", help="Run Small-Clf-8 score-compression & regularization audit (Table S30).")
+    p_al = sub.add_parser("alpha-sensitivity", help="Run Small-Clf-8 score-compression & regularization audit.")
     p_al.add_argument("--datasets", default="all", help="Comma-separated Small-Clf-8 endpoints or 'all'.")
     p_al.add_argument("--canonical-cache-dir", type=Path, default=CACHE_ROOT / "canonical_gcn")
     p_al.add_argument("--calib-cache-dir", type=Path, default=CACHE_ROOT / "canonical_gcn_calib")

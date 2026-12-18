@@ -1,31 +1,16 @@
-# GRiC: Graph Neural Network Residual Correction with Molecular Features for ADMET Prediction Without Per-Endpoint Validation Tuning
+# GRiC
 
-[![Release series DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21169165.svg)](https://doi.org/10.5281/zenodo.21169165)
-[![MIT license](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+Graph neural network residual correction with molecular features for ADMET prediction without per-endpoint tuning
 
-**GRiC** (**G**raph neural network **R**es**i**dual **C**orrection) freezes any trained upstream predictor $s$ at unit weight ($\alpha = \beta = 1$) and fits closed-form ridge regression ($\lambda_0 = 3000$) over up to 2,738 standardized RDKit descriptors to direct in-sample residuals $r_i = y_i - s_i$. By the exact Frisch–Waugh–Lovell identity (at ridge residualizer $S_\lambda$),
+GRiC retains one prediction per compound from a frozen model and fits descriptor ridge regression to its training errors. The default penalty is 3000 for a sum of squared errors. The descriptor coefficients are fitted separately for each assay.
 
-$$\tilde{y}_{\mathrm{GRiC}} = s + R_{\lambda_0}(\mathbf{y} - \mathbf{s})(\mathbf{m}) \equiv R_{\lambda_0}(\mathbf{y})(\mathbf{m}) + \bigl(s - R_{\lambda_0}(\mathbf{s})(\mathbf{m})\bigr),$$
+## Check the supplied results
 
-GRiC requires neither upstream retraining, internal hidden embeddings $\mathbf{h}$, nor per-endpoint validation tuning (`67.3 ms` median double-precision Cholesky solve across all 22 TDC endpoints on CPU after featurization). Empirical evaluations span **42 unique ADMET assays** (22 TDC endpoints, 6 Biogen ADME assays, 5 temporal ASAP–Polaris–OpenADMET assays, and 9 blind temporal OpenADMET-ExpansionRx assays), dual TDC graph backbones (lightweight 20-epoch Kipf–Welling GCN and internal 90/10 early-stopped Canonical GCN), 9 additional cached GNN architectures, pretrained GROVER-100M, fine-tuned ChemBERTa-77M-MTR, and Official FH-GNN / Official MLFGNN 80% Train+Valid refits.
+From the extracted directory, run `python check_results.py` with Python 3.11. This uses only the standard library and the supplied CSV files. It checks the shared penalty, assay counts in the validation experiment, the two terms in Table 3, the split-level criterion in Figure 4 and the Biogen comparisons in Table S25. The checks use aggregate results and do not retrain a model.
 
----
+## Install and test
 
-## Installation
-
-Install the lightweight core corrector package (`numpy`, `scipy`, `scikit-learn` — `import gric` requires neither RDKit nor PyTorch):
-
-```bash
-python3.11 -m pip install -e .
-```
-
-To include RDKit descriptor extraction (`compute_molecular_features`):
-
-```bash
-python3.11 -m pip install -e ".[chem]"
-```
-
-To run the full molecular featurization, GNN, LightGBM/CatBoost, and ChemBERTa benchmark suite:
+The numerical experiments used Linux and Python 3.11.6. For the standalone correction model use `python -m pip install -e .`. For the study scripts and tests use the full environment.
 
 ```bash
 conda env create -f environment.yml
@@ -34,78 +19,33 @@ python -m pip install --no-deps -e .
 python -m pytest -q tests
 ```
 
----
-
-## Quickstart (`gric` Python Library)
+For a regression assay, let `X_fit` and `X_test` contain molecular features in the same column order. Use training labels `y_fit` and predictions `p_fit` and `p_test` from the same frozen predictor.
 
 ```python
-from gric import (
-    FreeSlopeGRiC,
-    GRiC,
-    LogitOffsetGRiC,
-    compute_molecular_features,
-    fwl_decomposition,
-)
+from gric import GRiC
 
-# 1. Extract the 2,738-column five-family RDKit descriptor bank (ECFP4, MACCS, Avalon, ErG, RDKit 2D)
-X_fit = compute_molecular_features(smiles_fit)
-X_test = compute_molecular_features(smiles_test)
-
-# 2. Unit-weight closed-form ridge residual correction (default alpha=3000.0)
-corrector = GRiC(task="regression").fit(X_fit, y_fit, p_fit)
-y_pred = corrector.predict(X_test, p_test)
-
-# 3. Joint slope + descriptor ridge (Free-gamma, clipped [0, 1], or Shrink-gamma toward 1)
-free_corrector = FreeSlopeGRiC(task="regression", clip_gamma=(0.0, 1.0)).fit(X_fit, y_fit, p_fit)
-shrink_corrector = FreeSlopeGRiC(task="regression", slope_penalty=30.0).fit(X_fit, y_fit, p_fit)
-y_pred_free = free_corrector.predict(X_test, p_test)
-
-# 4. Calibrated binary probabilities without boundary clipping (L2-penalized BCE logit offset)
-logit_corrector = LogitOffsetGRiC(alpha=3000.0).fit(X_fit_bin, y_fit_bin, prob_fit)
-prob_pred = logit_corrector.predict_proba(X_test_bin, prob_test)
+correction = GRiC(task="regression").fit(X_fit, y_fit, p_fit)
+prediction = correction.predict(X_test, p_test)
 ```
 
-For backward compatibility with initial release `v1.0.1`, `from recap.correction import GRiC` remains supported alongside `from gric import GRiC`.
+## Locate an analysis
 
----
+| Material | Files | What can be checked |
+|---|---|---|
+| Method, Table 1, Figures 1–2 | `src/gric/`, `src/recap/`, `figures/` | Correction and comparator implementations, inputs and fitting rules |
+| Tables 2–3, Figure 3 | `results/validation/` | Seed-0 penalty choice, eight-penalty grid, validation draws, paired intervals and assay counts |
+| Tables 4–5 and S3 | `results/tdc/`, [experiment commands](scripts/README.md) | Paired TDC comparisons and code for the refit and backbone studies |
+| Table 6 and Tables S16–S20, S25 | `results/external/`, `results/chemberta/`, `results/expansionrx/`, `results/grover/` | External summaries, TDC ChemBERTa intervals and GROVER timings |
+| Tables 7–9 | [experiment commands](scripts/README.md), `results/leaderboard_2026-07-02.csv` | Ablations, cross-fitting and the dated comparison scores |
+| Figures 4–6 | `figures/data/` | Split-level alignment, paired MSE, sample size, label budgets and time |
+| Additional file 2 | `scripts/prepare_tdc_data.py` | Frequencies and outcome distributions over seeds 1–5 |
 
-## Repository Structure
+`results/` holds selected numerical outputs. Some tables pool several experiments or give the protocol itself. See [study commands and coverage](scripts/README.md) and [prediction replay](reproduce/README.md) for inputs, prerequisites and limits. Original structures, model checkpoints, trained GNN caches and the optional frozen prediction bundles are excluded. The older public release and this revision differ. Use this package for the revised paper.
 
-```text
-GRiC/
-├── src/
-│   ├── gric/           # Primary public library (GRiC, FreeSlopeGRiC, LogitOffsetGRiC, FWL, RDKit features)
-│   └── recap/          # Core data loaders, PyTorch Geometric GNN encoders, and v1.0.1 compatibility layer
-├── scripts/            # Numerical experiment-reproduction CLI scripts outputting CSV/NPZ results (see scripts/README.md)
-├── reproduce/          # CPU-only replay runner from frozen SHA-256-sealed prediction bundles (reproduce/README.md)
-├── tests/              # Unit, numerical equivalence, and CLI integration tests
-├── environment.yml     # Pinned benchmark Conda environment
-└── pyproject.toml      # Package metadata and build configuration
-```
+## Figures
 
-Data, GNN caches, and generated results default to local `data/`, `cache/`, and `results/` directories (configurable via `RECAP_DATA_ROOT`, `RECAP_CACHE_ROOT`, and `RECAP_RESULTS_ROOT`).
+Run `python figures/figure1.py` through `python figures/figure6.py` individually. Each writes the corresponding PDF under `figures/` using the included input files. Figure 1 was checked with RDKit 2022.09.5 and Matplotlib 3.10.8. Figures 2–6 were also checked in a separate plotting environment with Python 3.13, Matplotlib 3.10.9, NumPy 2.4.3, pandas 3.0.3 and SciPy 1.17.1. Font versions can affect the layout. The supplementary figures are supplied in Additional file 1.
 
----
+## Data and licensing
 
-## Reproducing Manuscript Tables and Figures
-
-- **Fast CPU replay from frozen prediction archives (~270 MB, covering `tdc`, `external`, `grover`, `expansionrx`, and `chemberta`):** See [`reproduce/README.md`](reproduce/README.md) (`python reproduce/run.py score all --input /path/to/frozen-inputs --output results/replayed`).
-- **Full end-to-end training & experiment scripts producing numerical results for every manuscript analysis:** See [`scripts/README.md`](scripts/README.md).
-
-### Single-Endpoint CLI Quickstart (TDC DILI, Seed 1)
-
-```bash
-python scripts/prepare_tdc_data.py --datasets dili --seeds 1
-python scripts/train_gnn_cache.py --datasets dili --seeds 1 --device cpu
-python scripts/reproduce_tab2_primary_benchmark.py score-gric --datasets dili --seeds 1
-python scripts/reproduce_tab2_primary_benchmark.py consolidate primary_is
-```
-
-*Note*: The `scripts/` directory contains purely result-reproducing CLI runners (CSV/NPZ outputs, without figure-plotting or LaTeX-table generators). Several modules retain initial `v1.0.1` script filenames for API/CI compatibility; see [`scripts/README.md`](scripts/README.md) for the exact mapping to the revised manuscript (`Tables 1–7` and `Tables S1–S31`), including Canonical GCN, Official FH-GNN / Official MLFGNN 22-endpoint refits, dual-GCN exact `7:1:2` 50-draw audits, pharmacokinetic $\ln(y)$ validation-selection checks, and Dual-GCN IS ablations.
-
----
-
-## Citation & License
-
-- **Zenodo Concept DOI (latest release):** [`10.5281/zenodo.21169165`](https://doi.org/10.5281/zenodo.21169165) (initial `v1.0.1` archive: [`10.5281/zenodo.21237014`](https://doi.org/10.5281/zenodo.21237014))
-- **License:** [MIT License](LICENSE)
+TDC data are accessed through PyTDC. The external data loaders use [Biogen ADME](https://github.com/molecularinformatics/Computational-ADME), [ASAP–Polaris–OpenADMET](https://doi.org/10.5281/zenodo.15582067) and OpenADMET–ExpansionRx as specified in Methods S2. The ChemBERTa experiments use [DeepChem/ChemBERTa-77M-MTR](https://huggingface.co/DeepChem/ChemBERTa-77M-MTR). Access to these repositories and upstream FH-GNN and MLFGNN implementations is needed for the corresponding training commands. The MIT license applies to the GRiC code. Third-party datasets, weights and implementations retain their own terms.

@@ -1,32 +1,5 @@
 #!/usr/bin/env python3
-"""Reproduce the 10-method primary TDC ADMET benchmark and rank summaries.
-
-Manuscript coverage:
-    - Main Table 2: Primary benchmark across 22 TDC ADMET endpoints (mean ranks overall,
-      n_fit < 1000, and n_fit >= 1000).
-    - Main Figure 1c: Illustrative Solubility molecule-level residual correction.
-    - Supplementary Table S1 & Additional file 2: Split and target distributions
-      (also available via ``prepare_tdc_data.py --write-distributions``).
-
-Subcommands:
-    score-gric      Score pure in-sample GRiC (or OOF control) on cached 20-epoch GCNs.
-    score-baselines Score validation-tuned Feature-only, Concat, Averaging, Val-weighted,
-                    and Stacking baselines.
-    train-fusion    Train standardized co-trained fusion reconstructions (FH-GNN-style,
-                    Add-GNN-style, MLFGNN-style).
-    consolidate     Aggregate per-seed shard directories into summary CSVs.
-    summarize-ranks Compute 10-method unrounded midrank summaries (Table 2).
-
-Example:
-    python scripts/reproduce_tab2_primary_benchmark.py score-gric --datasets all --seeds 1:6
-    python scripts/reproduce_tab2_primary_benchmark.py score-baselines --datasets all --seeds 1:6
-    python scripts/reproduce_tab2_primary_benchmark.py summarize-ranks \\
-        --cache gcn_tv_archived \\
-        --baseline results/tables/trainval_oof.csv \\
-        --fh results/tables/cotrain_dmpnn_summary.csv \\
-        --add results/tables/cotrain_gin_summary.csv \\
-        --mlf results/tables/cotrain_gat_summary.csv
-"""
+"""Train and compare the refitted GCN and reconstructed fusion models (Table 4, Tables S29 and S37)."""
 
 from __future__ import annotations
 
@@ -89,12 +62,17 @@ SPREAD_REFERENCE: list[str] = [
 ]
 
 
-def _score_primary_is_cell(dataset: str, seed: int, cache_version: str) -> dict[str, object]:
+def _score_primary_is_cell(dataset: str, seed: int, cache_version: str, matched_dir: Path | None = None) -> dict[str, object]:
     """Compute pure in-sample GRiC and fixed-penalty Feat_lambda0 test scores on a cached train+val GCN."""
     split = load_split(dataset, seed)
     y = load_labels(dataset, split).astype(np.float64)
     fit = split["split"].to_numpy() != "test"
     metric, task = metric_and_task(dataset)
+    if matched_dir is not None:
+        scores = pd.read_csv(matched_dir / dataset / f"seed_{seed:03d}" / "metrics.csv")
+        scores = scores.set_index("method")["official"]
+        return dict(dataset=dataset, seed=seed, metric=metric, task=task, n_fit=int(fit.sum()),
+                    official=float(scores["residual_is"]), manual_fixed=float(scores["manual_fixed"]))
     _, _, p = load_gnn_cache(cache_version, dataset, seed, split, require_oof=False, fit_on="trainval")
     if task == "classification":
         p = np.clip(p, PROBABILITY_CLIP_EPS, 1.0 - PROBABILITY_CLIP_EPS)
@@ -136,6 +114,7 @@ def summarize_ten_method_ranks(
     baseline_csv: Path,
     cotrain_csvs: dict[str, Path],
     output_dir: Path,
+    official_dir: Path | None = None,
 ) -> None:
     """Write ``primary_benchmark.csv``, ``endpoint_ranks.csv``, and ``rank_summary.csv``."""
     datasets = list(primary_df["dataset"].unique())
@@ -155,11 +134,18 @@ def summarize_ten_method_ranks(
                 raise ValueError("Supply raw per-seed co-training scores when evaluating a seed subset.")
             table[head] = chosen["mean"]
 
-    if not np.isfinite(table.to_numpy()).all():
-        raise ValueError("Non-finite comparator value encountered in primary benchmark.")
-
     table["manual_fixed"] = primary_df.groupby("dataset")["manual_fixed"].mean()
     table["is"] = primary_df.groupby("dataset")["official"].mean()
+    methods = PRIMARY_METHODS.copy()
+    if official_dir is not None:
+        for name in ("fhgnn", "mlfgnn"):
+            rows = pd.read_csv(official_dir / f"official_{name}_22_5seeds_tv_refit.csv")
+            method = "official_" + name
+            cells = rows.rename(columns={name + "_tv_score": "value"}).assign(variant=method)
+            table[method] = _complete_means(cells, datasets, list(range(5)), [method])[method]
+            methods.insert(-1, method)
+    if not np.isfinite(table.to_numpy()).all():
+        raise ValueError("Non-finite score in the refitting benchmark.")
     table["is_seed_sd"] = primary_df.groupby("dataset")["official"].std()
     table = table.join(primary_df.groupby("dataset")[["metric", "task", "n_fit"]].first())
 
@@ -184,10 +170,10 @@ def summarize_ten_method_ranks(
         return pd.DataFrame(out, index=df.index, columns=df.columns)
 
     sign = np.where(table["metric"] == "mae", -1.0, 1.0)
-    ranks = _rank_df_tol(table[PRIMARY_METHODS].mul(sign, axis=0), tol=1e-12)
+    ranks = _rank_df_tol(table[methods].mul(sign, axis=0), tol=1e-12)
     ten_ranks = _rank_df_tol(table[TEN_METHODS_NO_FIXED_FEAT].mul(sign, axis=0), tol=1e-12)
     oof_ranks = _rank_df_tol(
-        table[PRIMARY_METHODS].assign(**{"is": table["recap"]}).mul(sign, axis=0),
+        table[methods].assign(**{"is": table["recap"]}).mul(sign, axis=0),
         tol=1e-12,
     )
     table["rank_is"] = ranks["is"]
@@ -210,7 +196,7 @@ def summarize_ten_method_ranks(
         ("large", table.index[table["n_fit"] >= 1000]),
     )
     for group_name, subset in cohorts:
-        for method in PRIMARY_METHODS:
+        for method in methods:
             rank_rows.append(
                 {
                     "group": group_name,
@@ -277,10 +263,12 @@ def parse_args() -> argparse.Namespace:
     p_cons = sub.add_parser("consolidate", help="Consolidate shard directories into tables/.")
     p_cons.add_argument("experiments", nargs="+")
 
-    p_rank = sub.add_parser("summarize-ranks", help="Compute 11-method Table 2 rank summaries (including Feat_lambda0).")
+    p_rank = sub.add_parser("summarize-ranks", help="Compute ranks for 11 methods or all 13 with --official-dir.")
     p_rank.add_argument("--datasets", default="all")
     p_rank.add_argument("--seeds", default="1:6")
     p_rank.add_argument("--cache", default="gcn_tv")
+    p_rank.add_argument("--matched-dir", type=Path, help="Use fit-matched metrics for GRiC and fixed descriptor ridge.")
+    p_rank.add_argument("--official-dir", type=Path, help="Include official FH-GNN and MLFGNN 80%% refit CSVs.")
     p_rank.add_argument("--baseline", type=Path, default=None)
     p_rank.add_argument("--fh", type=Path, default=None)
     p_rank.add_argument("--add", type=Path, default=None)
@@ -364,10 +352,10 @@ def main() -> int:
             print(f"Consolidated {exp} -> {full_p.name}, {sum_p.name}", flush=True)
     elif args.command == "summarize-ranks":
         companion = [args.baseline, args.fh, args.add, args.mlf]
-        if any(companion) and not all(companion):
-            raise SystemExit("Provide --baseline, --fh, --add, and --mlf together for 11-method Table 2 ranks.")
+        if (any(companion) or args.official_dir) and not all(companion):
+            raise SystemExit("Provide --baseline, --fh, --add, and --mlf together for the refitting benchmark.")
         rows = [
-            _score_primary_is_cell(ds, seed, args.cache)
+            _score_primary_is_cell(ds, seed, args.cache, args.matched_dir)
             for ds in parse_datasets(args.datasets)
             for seed in parse_seeds(args.seeds)
         ]
@@ -380,6 +368,7 @@ def main() -> int:
                 args.baseline,
                 {"fh": args.fh, "add": args.add, "mlf": args.mlf},
                 args.out,
+                args.official_dir,
             )
     return 0
 

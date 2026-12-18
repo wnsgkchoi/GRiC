@@ -18,3 +18,5 @@ dependencies:
       - lightgbm==4.6.0
       - catboost==1.2.8
       - pytest==9.0.3
+      - transformers==5.1.0
+      - matplotlib==3.10.8

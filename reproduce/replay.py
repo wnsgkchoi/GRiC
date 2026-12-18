@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 import importlib.util
+import json
 from pathlib import Path
 import shutil
 import sys
@@ -13,7 +14,12 @@ from scipy.stats import spearmanr
 
 from recap.data.datasets import ADMET_DATASETS
 from recap.eval.metrics import aligned, score_all, score_metric
-from snapshot import E1, EXPANSION, GROVER, PENALTIES, PHASE, read_json
+
+PENALTIES = ("sum3000", "mean3")
+
+
+def read_json(path):
+    return json.loads(path.read_text())
 
 
 HERE = Path(__file__).resolve().parent
@@ -157,7 +163,7 @@ def score_tdc(source, out):
             r = sub.loc[r_key]
             row_s3[col_lbl] = f"{r['paired_mean']:+.3f} [{r['ci_lower']:+.3f}, {r['ci_upper']:+.3f}]"
         s3_rows.append(row_s3)
-    pd.DataFrame(s3_rows).to_csv(out / "table_s3_summary.csv", index=False)
+    pd.DataFrame(s3_rows).to_csv(out / "TableS3.csv", index=False)
 
 
 def score_external(source, out):
@@ -209,7 +215,7 @@ def score_external(source, out):
             **{k: float(t7_df[k].mean()) for k in ("gcn", "features", "concat", "gric_is", "gric_oof")},
         }
         pd.concat([t7_df, pd.DataFrame([mean_row])], ignore_index=True).to_csv(
-            out / "table7_summary.csv", index=False
+            out / "TableS16.csv", index=False
         )
 
 
@@ -379,11 +385,11 @@ def score_grover(source, out):
                     "gamma_star": float(np.mean([float(a["s26_gamma_star"]) for a in seeds_arr])),
                     "g_free": float(np.mean([float(a["s26_g_free"]) for a in seeds_arr])),
                 })
-        pd.DataFrame(s26_rows).to_csv(out / "table_s26_grover_summary.csv", index=False)
+        pd.DataFrame(s26_rows).to_csv(out / "TableS25.csv", index=False)
 
 
-def _append_s18_feature_contrasts_and_summary(source, out, run, engine, plan, test, labels):
-    """Compute paired scaffold-bootstrap GRiC-vs-Feature CIs and Table S18 summary without altering sealed engines."""
+def _append_s19_feature_contrasts_and_summary(source, out, run, engine, plan, test, labels):
+    """Compute paired scaffold-bootstrap GRiC-vs-Feature CIs and Table S19 summary without altering sealed engines."""
     _, cluster = np.unique(test.scaffold, return_inverse=True)
     n_groups = cluster.max() + 1
     draws = np.random.default_rng(1729).multinomial(n_groups, np.full(n_groups, 1.0 / n_groups), size=engine.RESAMPLES)
@@ -442,11 +448,11 @@ def _append_s18_feature_contrasts_and_summary(source, out, run, engine, plan, te
     full_macro = pd.concat([base_macro, pd.DataFrame(extra_macro)], ignore_index=True).sort_values(
         ["subset", "architecture", "policy", "budget", "contrast"], kind="mergesort"
     ).reset_index(drop=True)
-    full_macro.to_csv(out / "macro_effects_s18.csv", index=False)
+    full_macro.to_csv(out / "macro_effects_s19.csv", index=False)
 
     base_effects = pd.read_csv(out / "effects.csv")
     full_effects = pd.concat([base_effects, pd.DataFrame(extra_effects)], ignore_index=True)
-    full_effects.to_csv(out / "effects_s18.csv", index=False)
+    full_effects.to_csv(out / "effects_s19.csv", index=False)
 
     coverage_df = pd.read_csv(out / "coverage.csv")
     scores_df = pd.read_csv(out / "scores.csv")
@@ -516,7 +522,7 @@ def _append_s18_feature_contrasts_and_summary(source, out, run, engine, plan, te
             **cell_map,
             "C_32_minus_Full": "",
         })
-    pd.DataFrame(s18_rows).to_csv(out / "table_s18_summary.csv", index=False)
+    pd.DataFrame(s18_rows).to_csv(out / "TableS19.csv", index=False)
 
 
 def score_expansion(source, out):
@@ -551,24 +557,83 @@ def score_expansion(source, out):
         engine.summarize(scratch, plan, test, labels)
         for path in scratch.glob("*.csv"):
             shutil.move(path, out / path.name)
-    _append_s18_feature_contrasts_and_summary(source, out, run, engine, plan, test, labels)
+    _append_s19_feature_contrasts_and_summary(source, out, run, engine, plan, test, labels)
 
 
-def _cluster_mae_ci(canon, y_true, pred_a, pred_b, n_boot=1000, seed=42):
-    df = pd.DataFrame({"c": canon, "ea": np.abs(y_true - pred_a), "eb": np.abs(y_true - pred_b)})
-    g = df.groupby("c", sort=False).agg(ea=("ea", "sum"), eb=("eb", "sum"), n=("ea", "size"))
-    ea_c, eb_c, n_c = g["ea"].to_numpy(), g["eb"].to_numpy(), g["n"].to_numpy()
-    pt = float((eb_c.sum() - ea_c.sum()) / n_c.sum())
-    rng = np.random.default_rng(seed)
-    idx = rng.integers(0, len(n_c), size=(n_boot, len(n_c)))
-    diffs = (eb_c[idx].sum(axis=1) - ea_c[idx].sum(axis=1)) / n_c[idx].sum(axis=1)
-    lo, hi = np.quantile(diffs, [0.025, 0.975])
-    return pt, float(lo), float(hi)
+def score_external_chemberta(source, out):
+    """Use the same five equally weighted seed estimates for MAE and its paired contrasts."""
+    dataset_tools = load_source(HERE.parent / "scripts/_external_datasets.py", "_external_datasets")
+    ext_methods = (
+        "chemberta", "feature_only", "equal_avg", "concat", "gric_is",
+        "free_gamma_is", "clipped_gamma_is", "shrink_gamma_is", "gric_oof",
+    )
+    ext_rows, ext_pooled = [], {}
+    ext_cohorts = defaultdict(list)
+    for path in sorted((source / "external").glob("*.npz")):
+        d = load_arrays(path)
+        src_k, aid_k, lbl_k, seed_k = str(d["source"]), str(d["assay_id"]), str(d["assay"]), int(d["seed"])
+        ext_cohorts[src_k, aid_k].append(d)
+        y_all_t = d["y"].astype(np.float64)
+        strict_m = ~d["tdc_overlap_test"].astype(bool)
+        for subset, keep in (("official", np.ones(len(y_all_t), dtype=bool)), ("exclude_tdc_matches", strict_m)):
+            yt = y_all_t[keep]
+            for m in ext_methods:
+                yp = d[f"pred__{m}"].astype(np.float64)[keep]
+                ext_rows.append({
+                    "subset": subset, "source": src_k, "assay_id": aid_k, "assay": lbl_k, "seed": seed_k,
+                    "n_fit": int(d["n_fit"]), "n_test": int(keep.sum()), "method": m,
+                    "mae": float(np.mean(np.abs(yt - yp))),
+                    "rmse": float(np.sqrt(np.mean((yt - yp) ** 2))),
+                    "spearman": float(spearmanr(yt, yp).statistic),
+                    "g_free": float(d["g_free"]), "gamma_star": float(d["gamma_star"]),
+                    "rms_is": float(d["rms_is"]), "rms_oof": float(d["rms_oof"]),
+                    "rms_ratio": float(d["rms_is"]) / (float(d["rms_oof"]) + 1e-12),
+                    "norm_c_is": float(d["norm_c_is"]), "norm_c_oof": float(d["norm_c_oof"]),
+                    "norm_c_ratio": float(d["norm_c_is"]) / (float(d["norm_c_oof"]) + 1e-12),
+                })
+        pk = (src_k, aid_k, lbl_k)
+        if pk not in ext_pooled:
+            ext_pooled[pk] = {"seeds": []}
+        ext_pooled[pk]["seeds"].append(d)
+    if len(ext_cohorts) != 11:
+        raise ValueError("Expected 11 external ChemBERTa assays")
+    ext_df = pd.DataFrame(ext_rows)
+    ext_df.to_csv(out / "ext_chemberta_seeds.csv", index=False)
+
+    ci_rows = []
+    for (src_k, aid_k, lbl_k), info in sorted(ext_pooled.items()):
+        ordered_seeds = five_seeds(info["seeds"])
+        canons = [c for s in ordered_seeds for c in s["canon_test"].tolist()]
+        seed_ids = np.concatenate([np.full(len(s["y"]), int(s["seed"])) for s in ordered_seeds])
+        yt = np.concatenate([s["y"].astype(np.float64) for s in ordered_seeds])
+        p_is = np.concatenate([s["pred__gric_is"].astype(np.float64) for s in ordered_seeds])
+        sub = ext_df[(ext_df["subset"] == "official") & (ext_df["assay"] == lbl_k)]
+        rec = {
+            "source": src_k, "assay_id": aid_k, "assay": lbl_k,
+            "n_fit": float(sub["n_fit"].mean()), "n_test": float(sub["n_test"].mean()),
+            "rms_ratio": float(sub[sub["method"] == "gric_is"]["rms_ratio"].mean()),
+            "norm_c_ratio": float(sub[sub["method"] == "gric_is"]["norm_c_ratio"].mean()),
+            "gamma_star": float(sub[sub["method"] == "gric_is"]["gamma_star"].mean()),
+        }
+        for m in ext_methods:
+            rec[f"mae_{m}"] = float(sub[sub["method"] == m]["mae"].mean())
+            rec[f"rmse_{m}"] = float(sub[sub["method"] == m]["rmse"].mean())
+            rec[f"rho_{m}"] = float(sub[sub["method"] == m]["spearman"].mean())
+        for ref in ("chemberta", "feature_only", "equal_avg", "concat", "free_gamma_is", "shrink_gamma_is", "gric_oof"):
+            p_ref = np.concatenate([s[f"pred__{ref}"].astype(np.float64) for s in ordered_seeds])
+            pt, lo, hi = dataset_tools.cluster_bootstrap_mae_ci(
+                canons, yt, p_is, p_ref, seed_ids=seed_ids
+            )
+            rec[f"dmae_vs_{ref}"] = pt
+            rec[f"ci_lo_vs_{ref}"] = lo
+            rec[f"ci_hi_vs_{ref}"] = hi
+        ci_rows.append(rec)
+    pd.DataFrame(ci_rows).to_csv(out / "TableS17.csv", index=False)
 
 
 def score_chemberta(source, out):
     engine = load_source(ENGINES["chemberta"][0], "tdc_uncertainty")
-    # 1. 22 TDC endpoints (Tables 8, S19)
+    # 1. 22 TDC endpoints (Table S18)
     tdc_methods = (
         "chemberta", "feature_only", "equal_avg", "concat", "gric_is",
         "free_gamma_is", "clipped_gamma_is", "shrink_gamma_is", "shrink3000_gamma_is", "logit_or_gric_is",
@@ -633,73 +698,11 @@ def score_chemberta(source, out):
                 })
 
     pd.DataFrame(seed_rows).to_csv(out / "tdc_chemberta_seeds.csv", index=False)
-    pd.DataFrame(iv_rows).to_csv(out / "table_s19_tdc_chemberta_intervals.csv", index=False)
+    pd.DataFrame(iv_rows).to_csv(out / "TableS18.csv", index=False)
     pd.DataFrame(liv_rows).to_csv(out / "tdc_chemberta_logit_intervals.csv", index=False)
 
-    # 2. 11 External Biogen/ASAP assays (Tables S14, S25)
-    ext_methods = (
-        "chemberta", "feature_only", "equal_avg", "concat", "gric_is",
-        "free_gamma_is", "clipped_gamma_is", "shrink_gamma_is", "gric_oof",
-    )
-    ext_rows, ext_pooled = [], {}
-    ext_cohorts = defaultdict(list)
-    for path in sorted((source / "external").glob("*.npz")):
-        d = load_arrays(path)
-        src_k, aid_k, lbl_k, seed_k = str(d["source"]), str(d["assay_id"]), str(d["assay"]), int(d["seed"])
-        ext_cohorts[src_k, aid_k].append(d)
-        y_all_t = d["y"].astype(np.float64)
-        strict_m = ~d["tdc_overlap_test"].astype(bool)
-        for subset, keep in (("official", np.ones(len(y_all_t), dtype=bool)), ("exclude_tdc_matches", strict_m)):
-            yt = y_all_t[keep]
-            for m in ext_methods:
-                yp = d[f"pred__{m}"].astype(np.float64)[keep]
-                ext_rows.append({
-                    "subset": subset, "source": src_k, "assay_id": aid_k, "assay": lbl_k, "seed": seed_k,
-                    "n_fit": int(d["n_fit"]), "n_test": int(keep.sum()), "method": m,
-                    "mae": float(np.mean(np.abs(yt - yp))),
-                    "rmse": float(np.sqrt(np.mean((yt - yp) ** 2))),
-                    "spearman": float(spearmanr(yt, yp).statistic),
-                    "g_free": float(d["g_free"]), "gamma_star": float(d["gamma_star"]),
-                    "rms_is": float(d["rms_is"]), "rms_oof": float(d["rms_oof"]),
-                    "rms_ratio": float(d["rms_is"]) / (float(d["rms_oof"]) + 1e-12),
-                    "norm_c_is": float(d["norm_c_is"]), "norm_c_oof": float(d["norm_c_oof"]),
-                    "norm_c_ratio": float(d["norm_c_is"]) / (float(d["norm_c_oof"]) + 1e-12),
-                })
-        pk = (src_k, aid_k, lbl_k)
-        if pk not in ext_pooled:
-            ext_pooled[pk] = {"seeds": []}
-        ext_pooled[pk]["seeds"].append(d)
-    if len(ext_cohorts) != 11:
-        raise ValueError("Expected 11 external ChemBERTa assays")
-    ext_df = pd.DataFrame(ext_rows)
-    ext_df.to_csv(out / "ext_chemberta_seeds.csv", index=False)
-
-    ci_rows = []
-    for (src_k, aid_k, lbl_k), info in sorted(ext_pooled.items()):
-        ordered_seeds = five_seeds(info["seeds"])
-        canons = [c for s in ordered_seeds for c in s["canon_test"].tolist()]
-        yt = np.concatenate([s["y"].astype(np.float64) for s in ordered_seeds])
-        p_is = np.concatenate([s["pred__gric_is"].astype(np.float64) for s in ordered_seeds])
-        sub = ext_df[(ext_df["subset"] == "official") & (ext_df["assay"] == lbl_k)]
-        rec = {
-            "source": src_k, "assay_id": aid_k, "assay": lbl_k,
-            "n_fit": float(sub["n_fit"].mean()), "n_test": float(sub["n_test"].mean()),
-            "rms_ratio": float(sub[sub["method"] == "gric_is"]["rms_ratio"].mean()),
-            "norm_c_ratio": float(sub[sub["method"] == "gric_is"]["norm_c_ratio"].mean()),
-            "gamma_star": float(sub[sub["method"] == "gric_is"]["gamma_star"].mean()),
-        }
-        for m in ext_methods:
-            rec[f"mae_{m}"] = float(sub[sub["method"] == m]["mae"].mean())
-            rec[f"rmse_{m}"] = float(sub[sub["method"] == m]["rmse"].mean())
-            rec[f"rho_{m}"] = float(sub[sub["method"] == m]["spearman"].mean())
-        for ref in ("chemberta", "feature_only", "equal_avg", "concat", "free_gamma_is", "shrink_gamma_is", "gric_oof"):
-            p_ref = np.concatenate([s[f"pred__{ref}"].astype(np.float64) for s in ordered_seeds])
-            pt, lo, hi = _cluster_mae_ci(canons, yt, p_is, p_ref)
-            rec[f"dmae_vs_{ref}"] = pt
-            rec[f"ci_lo_vs_{ref}"] = lo
-            rec[f"ci_hi_vs_{ref}"] = hi
-        ci_rows.append(rec)
-    pd.DataFrame(ci_rows).to_csv(out / "table_s14_ext_chemberta_intervals.csv", index=False)
+    # 2. Biogen and ASAP (Tables S17 and S24)
+    score_external_chemberta(source, out)
 
     # 3. 9 Temporal OpenADMET-ExpansionRx scarce-budget assays (Table S20)
     tmp_cells = [load_arrays(p) for p in sorted((source / "temporal").glob("*.npz"))]
@@ -786,7 +789,7 @@ def score_chemberta(source, out):
             })
     pd.DataFrame(macro_rows).to_csv(out / "temporal_chemberta_macro.csv", index=False)
 
-    # 4. 6 Biogen published-split ChemBERTa assays matching GROVER splits (Table 9, Table S26)
+    # 4. 6 Biogen published-split ChemBERTa assays matching GROVER splits (Table 6, Table S25)
     bpub_src = source / "biogen_published"
     if bpub_src.exists():
         bpub_blocks = defaultdict(list)

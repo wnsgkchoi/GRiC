@@ -1,40 +1,5 @@
 #!/usr/bin/env python3
-"""Reproduce external Biogen/ASAP GCN benchmarks and ChemBERTa-77M-MTR experiments.
-
-Manuscript coverage:
-    - Main Table 5 & Supplementary Table S16: 20-epoch GCN and matched readouts
-      (Feature-only, Equal averaging, Concat, GRiC) across 11 external Biogen and
-      ASAP OpenADMET regression assays.
-    - Supplementary Table S18: Fine-tuned ChemBERTa-77M-MTR across all 22 TDC
-      ADMET endpoints (pure-IS GRiC, Free-gamma, Clipped-gamma, Shrink-gamma,
-      LogitOffsetGRiC, Equal averaging, and CLS Concat with paired 95% CIs).
-    - Main Table 5 & Supplementary Table S17: Fine-tuned ChemBERTa-77M-MTR across
-      all 11 external ADME assays comparing bare ChemBERTa, Feature-only, Equal
-      averaging, white-box 384-d CLS Concat, Free-gamma, Shrink-gamma, and GRiC.
-    - Supplementary Table S20: Temporal-split scarce unique-molecule adaptation
-      (N_cal in {32, 64, 128, full}) of frozen early-campaign ChemBERTa-77M-MTR
-      across nine OpenADMET-ExpansionRx regression assays with 2,000-resample
-      Murcko-scaffold 95% CIs.
-    - Main Figure 7d & Supplementary Table S24: In-sample versus 3-fold out-of-fold
-      residual contraction on fine-tuned ChemBERTa-77M-MTR.
-    - Supplementary Table S25: Fine-tuned ChemBERTa-77M-MTR on Biogen's published
-      train--test splits across 6 log-scale ADME assays matching GROVER splits.
-
-Subcommands:
-    gcn-regression      Run 20-epoch GCN + matched readouts across 11 Biogen/ASAP assays.
-    chemberta           Fine-tune ChemBERTa-77M-MTR and score IS, Equal-avg, Free-gamma,
-                        Shrink-gamma, Concat, and OOF across 11 external assays.
-    tdc-chemberta       Fine-tune ChemBERTa-77M-MTR across 22 TDC endpoints with paired CIs.
-    temporal-chemberta  Adapt frozen early-campaign ChemBERTa-77M-MTR across scarce
-                        unique-molecule budgets on 9 OpenADMET-ExpansionRx temporal assays.
-    biogen-published-chemberta
-                        Fine-tune ChemBERTa-77M-MTR on Biogen's exact published splits
-                        across 6 log-scale ADME assays matching GROVER splits.
-
-Example:
-    python scripts/reproduce_tab7_fig7_external_chemberta.py gcn-regression --device cuda:0
-    python scripts/reproduce_tab7_fig7_external_chemberta.py chemberta --device cuda:0
-"""
+"""Evaluate GCN and ChemBERTa on TDC and external data (Figure 5c, Table 6, Tables S16–S18, S20, S24–S25 and S38)."""
 
 from __future__ import annotations
 
@@ -140,7 +105,7 @@ def run_external_gcn_regression(
     device: str,
     output_csv: Path,
 ) -> None:
-    """Evaluate 20-epoch GCN and matched linear readouts on 11 Biogen/ASAP assays (Table 7)."""
+    """Evaluate 20-epoch GCN and matched linear readouts on 11 Biogen/ASAP assays."""
     os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
     torch.use_deterministic_algorithms(True, warn_only=True)
     tdc_set = tdc_canonical_identities()
@@ -319,7 +284,7 @@ def run_chemberta_benchmark(
     seeds: list[int],
     device_str: str,
 ) -> None:
-    """Fine-tune ChemBERTa-77M-MTR and score IS, Free-gamma, CLS Concat, and OOF (Fig 7, Tables S14, S22)."""
+    """Fine-tune ChemBERTa-77M-MTR and score IS, Free-gamma, CLS Concat, and OOF."""
     from transformers import AutoModel, AutoTokenizer
 
     t0 = time.time()
@@ -759,7 +724,7 @@ def run_temporal_chemberta_budgets(
     output_dir: Path,
     device_name: str,
 ) -> None:
-    """Adapt frozen early-campaign ChemBERTa-77M-MTR across C in {32, 64, 128, full} unique molecules (Table S20)."""
+    """Adapt frozen early-campaign ChemBERTa-77M-MTR across C in {32, 64, 128, full} unique molecules."""
     from transformers import AutoConfig, AutoModel, AutoTokenizer
 
     from gric import FreeSlopeGRiC, GRiC, closed_form_ridge
@@ -1016,10 +981,10 @@ def run_biogen_published_chemberta(
     seeds: list[int],
     device_str: str,
 ) -> None:
-    """Fine-tune ChemBERTa-77M-MTR on Biogen's exact published train--test splits matching GROVER (Table 9, Table S26)."""
+    """Fine-tune ChemBERTa-77M-MTR on Biogen's exact published train--test splits matching GROVER."""
     import random
     from transformers import AutoModel, AutoTokenizer
-    from reproduce_fig8_oof_ablation_and_solver import BIOGEN_MPNN_SHA256, BIOGEN_MPNN_URL, GROVER_ASSAYS
+    from cross_fitting_and_solvers import BIOGEN_MPNN_SHA256, BIOGEN_MPNN_URL, GROVER_ASSAYS
 
     os.environ["TOKENIZERS_PARALLELISM"] = "false"
     device = torch.device(device_str)
@@ -1173,7 +1138,7 @@ def parse_args() -> argparse.Namespace:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_reg = sub.add_parser("gcn-regression", help="Run 20-ep GCN + readouts on 11 Biogen/ASAP assays (Table 5, Table S16).")
+    p_reg = sub.add_parser("gcn-regression", help="Run 20-ep GCN + readouts on 11 Biogen/ASAP assays.")
     p_reg.add_argument("--raw-dir", type=Path, default=DATA_ROOT / "external_regression")
     p_reg.add_argument("--graph-dir", type=Path, default=None)
     p_reg.add_argument("--output", type=Path, default=RESULTS_ROOT / "external_adme" / "gcn_regression.csv")
@@ -1182,7 +1147,7 @@ def parse_args() -> argparse.Namespace:
     p_reg.add_argument("--seeds", type=int, nargs="+", default=list(range(1, 6)))
     p_reg.add_argument("--device", default="cpu")
 
-    p_cb = sub.add_parser("chemberta", help="Fine-tune ChemBERTa-77M-MTR across 11 assays (Table 5, Fig 7d, Tables S17, S24).")
+    p_cb = sub.add_parser("chemberta", help="Fine-tune ChemBERTa-77M-MTR across 11 assays.")
     p_cb.add_argument("--raw-dir", type=Path, default=DATA_ROOT / "external_regression")
     p_cb.add_argument("--b2-inputs", type=Path, default=None)
     p_cb.add_argument("--model-id", default=CHEMBERTA_MODEL_ID)
@@ -1190,7 +1155,7 @@ def parse_args() -> argparse.Namespace:
     p_cb.add_argument("--seeds", type=int, nargs="+", default=list(range(1, 6)))
     p_cb.add_argument("--device", default="cuda:0" if torch.cuda.is_available() else "cpu")
 
-    p_tcb = sub.add_parser("tdc-chemberta", help="Fine-tune ChemBERTa-77M-MTR across 22 TDC endpoints (Tables 8, S19).")
+    p_tcb = sub.add_parser("tdc-chemberta", help="Fine-tune ChemBERTa-77M-MTR across 22 TDC endpoints.")
     p_tcb.add_argument("--datasets", default="all")
     p_tcb.add_argument("--seeds", default="1:6")
     p_tcb.add_argument("--model-id", default=CHEMBERTA_MODEL_ID)
@@ -1199,7 +1164,7 @@ def parse_args() -> argparse.Namespace:
 
     p_tmp = sub.add_parser(
         "temporal-chemberta",
-        help="Adapt early-campaign ChemBERTa-77M-MTR across scarce unique-molecule budgets on ExpansionRx (Table S20).",
+        help="Adapt early-campaign ChemBERTa-77M-MTR across scarce unique-molecule budgets on ExpansionRx.",
     )
     p_tmp.add_argument("--expansion-dir", type=Path, default=RESULTS_ROOT / "revision_expansionrx")
     p_tmp.add_argument("--model-id", default=CHEMBERTA_MODEL_ID)
@@ -1208,7 +1173,7 @@ def parse_args() -> argparse.Namespace:
 
     p_bpub = sub.add_parser(
         "biogen-published-chemberta",
-        help="Fine-tune ChemBERTa-77M-MTR on Biogen's published splits matching GROVER (Table 9, Table S26).",
+        help="Fine-tune ChemBERTa-77M-MTR on Biogen's published splits matching GROVER.",
     )
     p_bpub.add_argument("--raw-dir", type=Path, default=DATA_ROOT / "biogen_mpnn")
     p_bpub.add_argument("--model-id", default=CHEMBERTA_MODEL_ID)

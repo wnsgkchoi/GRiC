@@ -1,26 +1,5 @@
 #!/usr/bin/env python3
-"""Reproduce FWL variance decomposition, alignment, binary retention, and subsampling curves.
-
-Manuscript coverage:
-    - Main Figure 4a-c & Supplementary Table S4: Ex-post Frisch-Waugh-Lovell (FWL)
-      variance ratio Var(p_perp)/Var(p), gamma*, and validation-selected gamma_val.
-    - Main Figure 5a,b: Cross-endpoint size association and within-endpoint nested
-      subsampling curves down to n=100 across six diagnostic TDC tasks.
-    - Supplementary Figure S1: Per-molecule signed squared-error alignment 2*E[e*g] - E[g^2].
-    - Supplementary Figure S2: Retained binary GCN decisions across thresholds t in {0.3, 0.5, 0.7}.
-
-Subcommands:
-    fwl         Compute FWL variance ratios and ex-post gamma* (Figure 4, Table S4).
-    alignment   Compute signed squared-error alignment 2*E[e*g] - E[g^2] (Figure S1).
-    retention   Compute threshold-sensitive binary decision retention (Figure S2).
-    subsampling Run nested within-assay subsampling curves down to n=100 (Figure 5b).
-
-Example:
-    python scripts/reproduce_fig4_fig5_fwl_and_size.py fwl --matched-dir results/matched
-    python scripts/reproduce_fig4_fig5_fwl_and_size.py alignment --matched-dir results/matched
-    python scripts/reproduce_fig4_fig5_fwl_and_size.py retention --matched-dir results/matched
-    python scripts/reproduce_fig4_fig5_fwl_and_size.py subsampling --out results/subsampling
-"""
+"""Compute residual signal, alignment and binary decision retention (Figure 4, Figure S2 and Table S6)."""
 
 from __future__ import annotations
 
@@ -51,23 +30,9 @@ from recap.data.loaders import load_features, load_labels, load_split, metric_an
 from recap.eval.metrics import aligned, score_metric
 from recap.paths import RESULTS_ROOT
 from recap.preprocess.manual import preprocess_encoder, preprocess_manual
-from reproduce_tab3_matched_and_penalties import (
-    evaluate_readout_grid,
-    load_aligned_gcn_cache,
-    resolve_cache_path,
-    train_fresh_gcn,
-)
+from matched_controls import resolve_cache_path
 
 VAL_GAMMA_GRID: np.ndarray = np.round(np.linspace(0.0, 1.0, 21), 2)
-SUBSAMPLING_DATASETS: tuple[str, ...] = (
-    "dili",
-    "cyp2c9_substrate_carbonmangels",
-    "ames",
-    "half_life_obach",
-    "vdss_lombardo",
-    "solubility_aqsoldb",
-)
-SUBSAMPLING_SIZES: tuple[int | str, ...] = (100, 200, 400, 800, 1600, "full")
 BINARY_ENDPOINTS: tuple[str, ...] = (
     "ames",
     "bbb_martins",
@@ -91,7 +56,7 @@ def run_fwl_audit(
     datasets: list[str] | None = None,
     seeds: list[int] | None = None,
 ) -> None:
-    """Compute FWL variance ratios, ex-post gamma*, and validation gamma_val (Figure 4, Table S4)."""
+    """Compute FWL variance ratios, ex-post gamma*, and validation gamma_val."""
     roots = [matched_dir / k for k in ("part1", "part2") if (matched_dir / k).is_dir()] or [matched_dir]
     cells = {
         p.name: p
@@ -185,7 +150,7 @@ def run_fwl_audit(
 
 
 def run_signed_alignment(matched_dir: Path, datasets: list[str], seeds: list[int], output_csv: Path) -> None:
-    """Compute signed squared-error alignment 2*E[e*g] - E[g^2] before clipping (Figure S1)."""
+    """Compute signed squared-error alignment 2*E[e*g] - E[g^2] before clipping."""
     key = ["source", "source_row_id"]
     rows: list[dict[str, object]] = []
     for ds in datasets:
@@ -252,7 +217,7 @@ def run_binary_retention(
     draws: int,
     output_csv: Path,
 ) -> None:
-    """Compute binary GCN decision retention across thresholds t in {0.3, 0.5, 0.7} (Figure S2)."""
+    """Compute binary GCN decision retention across thresholds t in {0.3, 0.5, 0.7}."""
     rng = np.random.default_rng(20261125)
     keys = (
         "source_row_id",
@@ -318,119 +283,6 @@ def run_binary_retention(
     pd.DataFrame(retention_rows).to_csv(output_csv, index=False)
 
 
-def _nested_prefix_order(indices: np.ndarray, labels: np.ndarray, task: str, seed: int) -> np.ndarray:
-    rng = np.random.default_rng(seed)
-    idx_arr = np.asarray(indices, dtype=int)
-    if task != "classification":
-        return rng.permutation(idx_arr)
-    classes, counts = np.unique(labels[idx_arr], return_counts=True)
-    queues = [rng.permutation(idx_arr[labels[idx_arr] == c]) for c in classes]
-    used = np.zeros(len(classes), dtype=int)
-    order = []
-    for step in range(len(idx_arr)):
-        deficit = (step + 1) * counts / len(idx_arr) - used
-        deficit[used == counts] = -np.inf
-        cls_i = int(np.argmax(deficit))
-        order.append(int(queues[cls_i][used[cls_i]]))
-        used[cls_i] += 1
-    return np.asarray(order, dtype=int)
-
-
-def run_subsampling_curves(
-    datasets: tuple[str, ...],
-    seeds: list[int],
-    sizes: tuple[int | str, ...],
-    output_dir: Path,
-    cache_root: Path | None,
-) -> None:
-    """Run nested within-endpoint fitting-size curves down to n=100 (Figure 5b)."""
-    rows: list[dict[str, object]] = []
-    output_dir.mkdir(parents=True, exist_ok=True)
-    for ds in datasets:
-        metric, task = metric_and_task(ds)
-        for seed in seeds:
-            split = load_split(ds, seed)
-            labels = load_labels(ds, split)
-            membership = split["split"].to_numpy()
-            tr = _nested_prefix_order(np.flatnonzero(membership == "train"), labels, task, seed)
-            va = _nested_prefix_order(np.flatnonzero(membership == "valid"), labels, task, seed + 100000)
-            te = np.flatnonzero(membership == "test")
-            total = len(tr) + len(va)
-            budgets = sorted(
-                {
-                    total if str(n) == "full" else int(n)
-                    for n in sizes
-                    if str(n) == "full" or 0 < int(n) <= total
-                }
-            )
-            for n in budgets:
-                nt = int(np.floor(n * len(tr) / total + 0.5))
-                sel_tr, sel_va = tr[:nt], va[: n - nt]
-                if len(sel_tr) < 3 or not len(sel_va):
-                    continue
-                if task == "classification":
-                    ok = True
-                    for idx_chk, min_cnt in ((sel_tr, 3), (sel_va, 1), (te, 1)):
-                        cnts = np.bincount(labels[idx_chk].astype(int), minlength=2)
-                        if len(cnts) != 2 or np.min(cnts) < min_cnt:
-                            ok = False
-                            break
-                    if not ok:
-                        continue
-                chosen = np.r_[sel_tr, sel_va, te]
-                subset = split.iloc[chosen].reset_index(drop=True)
-                y_sub = labels[chosen]
-                fit_mask = subset["split"].to_numpy() != "test"
-                rel_path = Path(ds) / f"seed_{seed:03d}" / f"n_{n}" / "gnn_trainval.npz"
-                if cache_root is not None:
-                    gnn_tup = load_aligned_gcn_cache(
-                        resolve_cache_path(cache_root, rel_path), subset, y_sub, fit_mask
-                    )
-                else:
-                    gnn_tup = train_fresh_gcn(
-                        subset, y_sub, ds, seed, task, "trainval", output_dir / rel_path
-                    )
-                raw = load_features("all", ds, subset)[0]
-                preds, _, _ = evaluate_readout_grid(
-                    gnn_tup,
-                    raw,
-                    y_sub,
-                    fit_mask,
-                    ~fit_mask,
-                    task,
-                    (DEFAULT_RIDGE_ALPHA,),
-                    ("residual", "residual_is"),
-                )
-                x_concat = np.column_stack(
-                    (preprocess_encoder(gnn_tup[0], fit_mask), preprocess_manual(raw, fit_mask))
-                )
-                pred_concat = (
-                    Ridge(alpha=DEFAULT_RIDGE_ALPHA)
-                    .fit(x_concat[fit_mask], y_sub[fit_mask])
-                    .predict(x_concat[~fit_mask])
-                    .astype(np.float32)
-                )
-                if task == "classification":
-                    pred_concat = np.clip(pred_concat, PROBABILITY_CLIP_EPS, 1.0 - PROBABILITY_CLIP_EPS)
-                concat_sc = float(score_metric(y_sub[~fit_mask].astype(np.float64), pred_concat, metric))
-                rec: dict[str, object] = {
-                    "dataset": ds,
-                    "seed": seed,
-                    "n": n,
-                    "task": task,
-                    "metric": metric,
-                    "concat_fixed": concat_sc,
-                }
-                for op, col_name in (("residual", "oof"), ("residual_is", "is")):
-                    sc = float(score_metric(y_sub[~fit_mask].astype(np.float64), preds[op][:, 0], metric))
-                    rec[col_name] = sc
-                    rec[f"{col_name}_gain"] = float(aligned(sc - concat_sc, metric))
-                rows.append(rec)
-
-    all_cells = pd.DataFrame(rows)
-    all_cells.to_csv(output_dir / "learning_curve.csv", index=False)
-
-
 def parse_args() -> argparse.Namespace:
     """Parse CLI subcommands."""
     parser = argparse.ArgumentParser(
@@ -439,37 +291,30 @@ def parse_args() -> argparse.Namespace:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_fwl = sub.add_parser("fwl", help="Compute FWL variance ratios and gamma* (Figure 4, Table S4).")
+    p_fwl = sub.add_parser("fwl", help="Compute FWL variance ratios and gamma*.")
     p_fwl.add_argument("--matched-dir", type=Path, default=RESULTS_ROOT / "matched")
     p_fwl.add_argument("--datasets", default="all")
     p_fwl.add_argument("--seeds", default="1:6")
     p_fwl.add_argument("--out", type=Path, default=RESULTS_ROOT / "fwl" / "fwl_decomposition.csv")
 
-    p_aln = sub.add_parser("alignment", help="Compute signed alignment 2*E[e*g]-E[g^2] (Figure S1).")
+    p_aln = sub.add_parser("alignment", help="Compute signed alignment 2*E[e*g]-E[g^2].")
     p_aln.add_argument("--matched-dir", type=Path, default=RESULTS_ROOT / "matched")
     p_aln.add_argument("--datasets", default="all")
     p_aln.add_argument("--seeds", default="1:6")
     p_aln.add_argument("--out", type=Path, default=RESULTS_ROOT / "fwl" / "alignment.csv")
 
-    p_ret = sub.add_parser("retention", help="Compute binary decision retention across thresholds (Figure S2).")
+    p_ret = sub.add_parser("retention", help="Compute binary decision retention across thresholds.")
     p_ret.add_argument("--matched-dir", type=Path, default=RESULTS_ROOT / "matched")
     p_ret.add_argument("--datasets", default="all")
     p_ret.add_argument("--seeds", default="1:6")
     p_ret.add_argument("--draws", type=int, default=3000)
     p_ret.add_argument("--out", type=Path, default=RESULTS_ROOT / "fwl" / "retention.csv")
 
-    p_sub = sub.add_parser("subsampling", help="Run within-endpoint subsampling curves (Figure 5b).")
-    p_sub.add_argument("--datasets", nargs="+", choices=SUBSAMPLING_DATASETS, default=SUBSAMPLING_DATASETS)
-    p_sub.add_argument("--seeds", default="1:6")
-    p_sub.add_argument("--sizes", nargs="+", default=SUBSAMPLING_SIZES)
-    p_sub.add_argument("--out", type=Path, default=RESULTS_ROOT / "subsampling")
-    p_sub.add_argument("--cache-root", type=Path, default=None)
-
     return parser.parse_args()
 
 
 def main() -> int:
-    """Dispatch FWL, alignment, retention, and subsampling subcommands."""
+    """Dispatch FWL, alignment, and retention subcommands."""
     args = parse_args()
     if args.command == "fwl":
         ds_arg = None if args.datasets == "all" else parse_datasets(args.datasets)
@@ -484,14 +329,6 @@ def main() -> int:
     elif args.command == "retention":
         ds_list = list(BINARY_ENDPOINTS) if args.datasets == "all" else parse_datasets(args.datasets)
         run_binary_retention(args.matched_dir, ds_list, parse_seeds(args.seeds), args.draws, args.out)
-    elif args.command == "subsampling":
-        run_subsampling_curves(
-            tuple(args.datasets),
-            parse_seeds(args.seeds),
-            tuple(args.sizes),
-            args.out,
-            args.cache_root,
-        )
     return 0
 
 

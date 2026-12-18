@@ -1,24 +1,5 @@
 #!/usr/bin/env python3
-"""Reproduce GNN backbone capacity benchmarks, tuned D-MPNN add-on, and official FH-GNN.
-
-Manuscript coverage:
-    - Main Table 6: Pure in-sample GRiC and same-split Feature-only ridge across nine
-      cached train-only GNN architectures (17.8k to 597.6k parameters) across 22 TDC tasks.
-    - Supplementary Table S13: Validation-tuned strong D-MPNN add-on alongside same-split
-      Feature-only ridge.
-    - Main Figure 8c & Supplementary Table S24: Official 100-epoch FH-GNN (with 6,338
-      upstream fingerprint features) comparing bare FH-GNN, in-sample GRiC, and 3-fold OOF.
-
-Subcommands:
-    cached-backbones  Score 9 cached GNN backbones + same-split Feature-only (Table 6).
-    tuned-dmpnn       Train/score validation-tuned D-MPNN + same-split Feature-only (Table S13).
-    train-fhgnn       Train official upstream FH-GNN (commit 5c2a47b) on supported TDC tasks.
-    score-fhgnn       Evaluate IS and OOF GRiC on trained official FH-GNN banks (Table S24).
-
-Example:
-    python scripts/reproduce_tab6_backbones_and_fhgnn.py cached-backbones --seeds 0:5
-    python scripts/reproduce_tab6_backbones_and_fhgnn.py tuned-dmpnn --device cuda:0
-"""
+"""Fit and compare GNN backbones and FH-GNN residual corrections (Table 5, Tables S14 and S23)."""
 
 from __future__ import annotations
 
@@ -335,7 +316,7 @@ def train_official_fhgnn_cell(
 
 
 def score_official_fhgnn_bank(bank_dir: Path, output_csv: Path) -> None:
-    """Score bare FH-GNN, in-sample GRiC, and 3-fold OOF GRiC (Table S21, Figure 8c)."""
+    """Score bare FH-GNN, in-sample GRiC, and 3-fold OOF GRiC."""
     rows: list[dict[str, object]] = []
     for ds in FHGNN_SUPPORTED_TASKS:
         metric, task = metric_and_task(ds)
@@ -381,6 +362,30 @@ def score_official_fhgnn_bank(bank_dir: Path, output_csv: Path) -> None:
     pd.DataFrame(rows).to_csv(output_csv, index=False)
 
 
+def summarize_backbones(cached: Path, tuned: Path, out: Path) -> None:
+    """Compare scores on exactly the same assays and seeds for each Table 5 backbone."""
+    methods = ["gnn_only", "gric_is", "feature_only_same_split"]
+    parts = []
+    for directory, networks in ((cached, NINE_BACKBONES), (tuned, ("dmpnn_strong",))):
+        for dataset in ADMET_DATASETS:
+            metric, _ = metric_and_task(dataset)
+            for seed in range(1, 6):
+                rows = pd.read_csv(directory / f"{dataset}_seed{seed:03d}.csv")
+                scores = rows.query("dataset == @dataset and seed == @seed and metric == @metric and split == 'test'")
+                scores = scores.pivot(index="backbone", columns="variant", values="value").loc[list(networks), methods]
+                if not np.isfinite(scores.to_numpy()).all():
+                    raise ValueError(f"Missing score for {dataset} seed {seed}")
+                parts.append(scores.assign(dataset=dataset, metric=metric))
+    means = pd.concat(parts).reset_index().groupby(["backbone", "dataset", "metric"])[methods].mean().reset_index()
+    sign = np.where(means.metric == "mae", -1, 1)
+    means["vs_base"] = (means.gric_is - means.gnn_only) * sign > 1e-12
+    means["vs_feat"] = (means.gric_is - means.feature_only_same_split) * sign > 1e-12
+    means["both"] = means.vs_base & means.vs_feat
+    out.mkdir(parents=True, exist_ok=True)
+    means.to_csv(out / "assays.csv", index=False)
+    means.groupby("backbone")[["vs_base", "vs_feat", "both"]].sum().to_csv(out / "wins.csv")
+
+
 def parse_args() -> argparse.Namespace:
     """Parse CLI subcommands."""
     parser = argparse.ArgumentParser(
@@ -389,18 +394,23 @@ def parse_args() -> argparse.Namespace:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_bb = sub.add_parser("cached-backbones", help="Score 9 cached GNN backbones + Feature-only (Table 6).")
+    p_bb = sub.add_parser("cached-backbones", help="Score 9 cached GNN backbones + Feature-only.")
     p_bb.add_argument("--datasets", default="all")
-    p_bb.add_argument("--seeds", default="0:5")
+    p_bb.add_argument("--seeds", default="1:6")
     p_bb.add_argument("--backbones", nargs="+", choices=NINE_BACKBONES, default=NINE_BACKBONES)
     p_bb.add_argument("--with-oof", action="store_true")
     p_bb.add_argument("--out-name", default=None)
 
-    p_dm = sub.add_parser("tuned-dmpnn", help="Train/score validation-tuned D-MPNN add-on (Table S13).")
+    p_dm = sub.add_parser("tuned-dmpnn", help="Train/score validation-tuned D-MPNN add-on.")
     p_dm.add_argument("--datasets", default="all")
-    p_dm.add_argument("--seeds", default="0:5")
+    p_dm.add_argument("--seeds", default="1:6")
     p_dm.add_argument("--device", default="cuda:0")
     p_dm.add_argument("--out-name", default="tuned_dmpnn_addon")
+
+    p_sum = sub.add_parser("summarize", help="Aggregate Table 5 over seeds 1–5 using matched ridge scores.")
+    p_sum.add_argument("--cached", type=Path, default=RESULTS_ROOT / "backbones_9_is")
+    p_sum.add_argument("--tuned", type=Path, default=RESULTS_ROOT / "tuned_dmpnn_addon")
+    p_sum.add_argument("--out", type=Path, default=RESULTS_ROOT / "backbones_summary")
 
     p_tfh = sub.add_parser("train-fhgnn", help="Train official upstream FH-GNN on a supported TDC task.")
     p_tfh.add_argument("--upstream", type=Path, required=True)
@@ -409,7 +419,7 @@ def parse_args() -> argparse.Namespace:
     p_tfh.add_argument("--device", default="cuda:0")
     p_tfh.add_argument("--output-dir", type=Path, default=RESULTS_ROOT / "fhgnn_bank")
 
-    p_sfh = sub.add_parser("score-fhgnn", help="Score IS and OOF GRiC on official FH-GNN bank (Table S21).")
+    p_sfh = sub.add_parser("score-fhgnn", help="Score IS and OOF GRiC on official FH-GNN bank.")
     p_sfh.add_argument("--bank", type=Path, default=RESULTS_ROOT / "fhgnn_bank")
     p_sfh.add_argument("--output", type=Path, default=RESULTS_ROOT / "fhgnn_is_vs_oof.csv")
 
@@ -441,6 +451,8 @@ def main() -> int:
                     continue
                 pd.DataFrame(_run_tuned_dmpnn_one(ds, seed, args.device)).to_csv(shard, index=False)
                 print(f"[{args.device}] {shard.name} done", flush=True)
+    elif args.command == "summarize":
+        summarize_backbones(args.cached, args.tuned, args.out)
     elif args.command == "train-fhgnn":
         train_official_fhgnn_cell(args.upstream, args.dataset, args.seed, args.device, args.output_dir)
     elif args.command == "score-fhgnn":

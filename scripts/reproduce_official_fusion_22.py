@@ -1,30 +1,5 @@
 #!/usr/bin/env python3
-"""Reproduce 22-endpoint Official FH-GNN and Official MLFGNN benchmarks and symmetric Train+Valid refits.
-
-Manuscript coverage:
-    - Main Table 3, Supplementary Table S29 & Figure S5: Full 22-endpoint TDC ADMET
-      benchmarks (5 seeds) for pinned upstream Official FH-GNN and Official MLFGNN
-      under 70% validation early stopping, fixed final epochs, symmetric 80%
-      Train+Valid refits at validation-selected best_epoch, and frozen IS GRiC add-on.
-
-Prerequisites:
-    - Upstream FH-GNN repository (e.g., shuoliu0-0/FH-GNN at commit
-      5c2a47bf8c93bb8fd1c533d2c531e08a73b1a6df) passed via ``--upstream-fhgnn``.
-    - Upstream MLFGNN repository (at commit e18d45f8ee2d1b33aca8244d9b3888c8e785527e)
-      passed via ``--upstream-mlfgnn``.
-
-Subcommands:
-    fhgnn           Run 100-epoch Official FH-GNN val-ES & ep100 across TDC datasets.
-    fhgnn-tv-refit  Run symmetric 80% Train+Valid refit using best_epoch from fhgnn.
-    mlfgnn          Run 50-epoch Official MLFGNN val-ES & ep50 across TDC datasets.
-    mlfgnn-tv-refit Run symmetric 80% Train+Valid refit using best_epoch from mlfgnn.
-
-Example:
-    python scripts/reproduce_official_fusion_22.py fhgnn --upstream-fhgnn /path/to/FH-GNN --datasets all
-    python scripts/reproduce_official_fusion_22.py fhgnn-tv-refit --upstream-fhgnn /path/to/FH-GNN
-    python scripts/reproduce_official_fusion_22.py mlfgnn --upstream-mlfgnn /path/to/MLFGNN --datasets all
-    python scripts/reproduce_official_fusion_22.py mlfgnn-tv-refit --upstream-mlfgnn /path/to/MLFGNN
-"""
+"""Evaluate the published FH-GNN and MLFGNN implementations (Table 4, Table S29 and Figure S5)."""
 
 from __future__ import annotations
 

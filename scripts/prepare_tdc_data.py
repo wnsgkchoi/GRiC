@@ -1,15 +1,5 @@
 #!/usr/bin/env python3
-"""Download the TDC ADMET benchmark, build scaffold splits, and cache RDKit features.
-
-Manuscript coverage:
-    - Supplementary Table S1 & Additional file 2: Split molecule counts, binary class
-      prevalences, and regression target distribution moments (via ``--write-distributions``).
-    - Supplementary Table S2: 2,738-column five-family RDKit descriptor bank
-      (ECFP4, MACCS, Avalon, ErG, RDKit 2D).
-
-Example:
-    python scripts/prepare_tdc_data.py --datasets all --seeds 1:6 --write-distributions
-"""
+"""Prepare TDC splits and molecular features, and summarize outcomes (Tables S1, S2 and S40 and Additional file 2)."""
 
 from __future__ import annotations
 
@@ -110,7 +100,9 @@ def write_split_distributions(
                 rows.append(record)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame(rows).to_csv(output_path, index=False)
+    columns = ("dataset seed split task n positive negative positive_fraction "
+               "min q05 q25 median q75 q95 max mean sd skewness excess_kurtosis").split()
+    pd.DataFrame(rows, columns=columns).to_csv(output_path, index=False)
     return output_path
 
 
@@ -147,7 +139,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--write-distributions",
         action="store_true",
-        help="Also write Table S1 / Additional file 2 split distribution CSV.",
+        help="Also write Tables S1 and S40 / Additional file 2 split distribution CSV.",
     )
     parser.add_argument(
         "--distributions-out",

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unified CLI entry point for staging and replaying frozen revision prediction bundles."""
+"""Unified CLI entry point for fitting study models and replaying frozen predictions."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
 from replay import COUNTS, ENGINES, SCORE
-from snapshot import EXPANSION, PHASE, STAGE, read_json
+
 
 LEGACY_ENGINE_KEYS: dict[str, str] = {
     "reproduce/engines/run_uncertainty.py": "Revision/phase_1/run_uncertainty.py",
@@ -65,15 +65,10 @@ def parse_args() -> tuple[argparse.Namespace, list[str]]:
     """Parse CLI subcommands and pass-through trainer options."""
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
-    for command, help_text in (
-        ("snapshot", "Stage retained prediction bundles for portable replay"),
-        ("score", "Regenerate analysis CSVs from a verified frozen snapshot"),
-    ):
-        sub = subparsers.add_parser(command, help=help_text)
-        sub.add_argument("study", choices=[*SCORE, "all"])
-        if command == "score":
-            sub.add_argument("--input", type=Path, required=True)
-        sub.add_argument("--output", type=Path, required=True)
+    score = subparsers.add_parser("score", help="Recompute study results from verified predictions")
+    score.add_argument("study", choices=[*SCORE, "all"])
+    score.add_argument("--input", type=Path, required=True)
+    score.add_argument("--output", type=Path, required=True)
 
     fit = subparsers.add_parser("fit", help="Forward options to the standalone study trainer")
     fit.add_argument("study", choices=["tdc", "expansionrx"])
@@ -85,30 +80,13 @@ def parse_args() -> tuple[argparse.Namespace, list[str]]:
 
 
 def main() -> None:
-    """Execute snapshot, score, or fit command."""
+    """Run scoring or model fitting."""
     args, options = parse_args()
     if args.command == "fit":
         if args.study == "expansionrx":
-            runner = (
-                EXPANSION / "run.py"
-                if (EXPANSION / "run.py").exists()
-                else (ROOT / "scripts" / "reproduce_tabS18_expansionrx.py")
-            )
-            cmd = [sys.executable, str(runner), *options, "--output", str(args.output.resolve())]
+            cmd = [sys.executable, str(ROOT / "scripts/expansionrx.py"), *options, "--output", str(args.output.resolve())]
         else:
-            if (PHASE / "run_fresh_matched.py").exists():
-                runner = PHASE / "run_fresh_matched.py"
-                cmd = [sys.executable, str(runner), *options, "--output-dir", str(args.output.resolve())]
-            else:
-                runner = ROOT / "scripts" / "reproduce_tab3_matched_and_penalties.py"
-                cmd = [
-                    sys.executable,
-                    str(runner),
-                    "fit-matched",
-                    *options,
-                    "--out",
-                    str(args.output.resolve()),
-                ]
+            cmd = [sys.executable, str(ROOT / "scripts/matched_controls.py"), "fit-matched", *options, "--out", str(args.output.resolve())]
         subprocess.run(cmd, cwd=ROOT, check=True)
         return
 
@@ -117,17 +95,11 @@ def main() -> None:
     output.mkdir(parents=True, exist_ok=False)
     for study in studies:
         dest = output / study
-        if args.command == "snapshot":
-            dest.mkdir()
-            STAGE[study](dest)
-            manifest = build_manifest(study, dest)
-            (dest / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-        else:
-            source = args.input.resolve() / study
-            if build_manifest(study, source) != read_json(source / "manifest.json"):
-                raise ValueError(f"{study} snapshot or scoring code does not match manifest.json")
-            dest.mkdir()
-            SCORE[study](source, dest)
+        source = args.input.resolve() / study
+        if build_manifest(study, source) != json.loads((source / "manifest.json").read_text()):
+            raise ValueError(f"{study} inputs or scoring code do not match manifest.json")
+        dest.mkdir()
+        SCORE[study](source, dest)
         print(f"{study}: {dest}", flush=True)
 
 

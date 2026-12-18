@@ -1,30 +1,5 @@
 #!/usr/bin/env python3
-"""Reproduce equal-magnitude residual-vs-label direction controls and descriptor-family ablations.
-
-Manuscript coverage:
-    - Main Table 4: Equal-magnitude pure in-sample residual (y - p) versus centered-label
-      (y - y_bar) direction controls on both the primary 20-epoch GCN and the stronger
-      two-backbone panel (40-epoch GCN + 100-epoch D-MPNN), with 1,000-resample canonical
-      cluster-bootstrap 95% CIs.
-    - Supplementary Table S6: In-sample target and input controls (Centered, Self-h, Permuted).
-    - Supplementary Table S9: MolLogP standardized ridge weights and omission refits on
-      Lipophilicity and Solubility.
-    - Supplementary Table S10: Leave-one-family-out refits, joint inputs ([m; p], [m; h]),
-      11 descriptor subsets (lambda proportional to d_act vs fixed), top-k pre-selection,
-      and family block-normalized ridge.
-
-Subcommands:
-    direction        Run equal-RMS residual vs label direction controls (Table 4).
-    target-controls  Run Centered, Self-h, and Permuted in-sample controls (Table S6).
-    mollogp          Run MolLogP standardized weight and omission refits (Table S9).
-    feature-subsets  Run descriptor-family, joint-input, and block-normalized controls (Table S10).
-
-Example:
-    python scripts/reproduce_tab4_direction_and_features.py direction --matched-dir results/matched
-    python scripts/reproduce_tab4_direction_and_features.py target-controls --matched-dir results/matched
-    python scripts/reproduce_tab4_direction_and_features.py mollogp --matched-dir results/matched
-    python scripts/reproduce_tab4_direction_and_features.py feature-subsets --matched-dir results/matched
-"""
+"""Compare residual targets and molecular feature sets (Table 7, Tables S7–S9 and S12)."""
 
 from __future__ import annotations
 
@@ -59,7 +34,7 @@ from recap.data.loaders import (
 from recap.eval.metrics import score_metric
 from recap.paths import RESULTS_ROOT
 from recap.preprocess.manual import preprocess_encoder, preprocess_manual
-from reproduce_tab3_matched_and_penalties import load_aligned_gcn_cache, resolve_cache_path
+from matched_controls import load_aligned_gcn_cache, resolve_cache_path
 
 DESCRIPTOR_SUBSETS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("maccs", ("maccs",)),
@@ -170,7 +145,7 @@ def run_direction_controls(
     seeds: list[int] | None = None,
     include_strong_panel: bool = False,
 ) -> None:
-    """Run equal-magnitude residual vs label direction controls (Table 4)."""
+    """Run equal-magnitude residual vs label direction controls."""
     output_dir.mkdir(parents=True, exist_ok=True)
     key = ["source", "source_row_id"]
     seed_iter = list(range(1, 6)) if seeds is None else seeds
@@ -268,7 +243,7 @@ def run_direction_controls(
 
 
 def run_target_controls(matched_dir: Path, datasets: list[str], seeds: list[int], output_csv: Path) -> None:
-    """Evaluate in-sample Centered, Self-h, and Permuted target controls (Table S6)."""
+    """Evaluate in-sample Centered, Self-h, and Permuted target controls."""
     rows: list[dict[str, object]] = []
     for ds in datasets:
         metric, task = metric_and_task(ds)
@@ -322,7 +297,7 @@ def run_mollogp_refits(
     output_csv: Path,
     datasets: list[str] | None = None,
 ) -> None:
-    """Evaluate MolLogP standardized ridge weights and omission refits (Table S9)."""
+    """Evaluate MolLogP standardized ridge weights and omission refits."""
     key = ["source", "source_row_id"]
     ds_iter = ["lipophilicity_astrazeneca", "solubility_aqsoldb"] if datasets is None else datasets
     rows: list[dict[str, object]] = []
@@ -382,7 +357,7 @@ def run_feature_subsets_and_joint_inputs(
     seeds: list[int],
     output_dir: Path,
 ) -> None:
-    """Evaluate leave-one-family-out, joint inputs, 11 subsets, and block-normalized ridge (Table S10)."""
+    """Evaluate leave-one-family-out, joint inputs, 11 subsets, and block-normalized ridge."""
     output_dir.mkdir(parents=True, exist_ok=True)
     fam_rows, joint_rows, subset_rows, block_rows = [], [], [], []
     key = ["source", "source_row_id"]
@@ -528,26 +503,26 @@ def parse_args() -> argparse.Namespace:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_dir = sub.add_parser("direction", help="Run equal-RMS residual vs label direction controls (Table 4).")
+    p_dir = sub.add_parser("direction", help="Run equal-RMS residual vs label direction controls.")
     p_dir.add_argument("--matched-dir", type=Path, default=RESULTS_ROOT / "matched")
     p_dir.add_argument("--datasets", default="all")
     p_dir.add_argument("--seeds", default="1:6")
     p_dir.add_argument("--include-strong-panel", action="store_true", help="Also score cached gcn_ep40 + dmpnn_ep100.")
     p_dir.add_argument("--out-dir", type=Path, default=RESULTS_ROOT / "direction_and_features")
 
-    p_ctl = sub.add_parser("target-controls", help="Run Centered, Self-h, and Permuted controls (Table S6).")
+    p_ctl = sub.add_parser("target-controls", help="Run Centered, Self-h, and Permuted controls.")
     p_ctl.add_argument("--matched-dir", type=Path, default=RESULTS_ROOT / "matched")
     p_ctl.add_argument("--datasets", default="all")
     p_ctl.add_argument("--seeds", default="1:6")
     p_ctl.add_argument("--out", type=Path, default=RESULTS_ROOT / "direction_and_features" / "target_controls.csv")
 
-    p_lp = sub.add_parser("mollogp", help="Run MolLogP standardized weight and omission refits (Table S9).")
+    p_lp = sub.add_parser("mollogp", help="Run MolLogP standardized weight and omission refits.")
     p_lp.add_argument("--matched-dir", type=Path, default=RESULTS_ROOT / "matched")
     p_lp.add_argument("--datasets", default="lipophilicity_astrazeneca,solubility_aqsoldb")
     p_lp.add_argument("--seeds", default="1:6")
     p_lp.add_argument("--out", type=Path, default=RESULTS_ROOT / "direction_and_features" / "mollogp_refits.csv")
 
-    p_fs = sub.add_parser("feature-subsets", help="Run family, joint-input, and block-normalized controls (Table S10).")
+    p_fs = sub.add_parser("feature-subsets", help="Run family, joint-input, and block-normalized controls.")
     p_fs.add_argument("--matched-dir", type=Path, default=RESULTS_ROOT / "matched")
     p_fs.add_argument("--datasets", default="all")
     p_fs.add_argument("--seeds", default="1:6")

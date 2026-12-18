@@ -1,0 +1,23 @@
+dataset,metric,leaderboard_1_method,leaderboard_1_score,note,lb1_audit
+dili,roc-auc,MiniMol,0.956,,possible leakage
+hia_hou,roc-auc,MiniMol,0.993,,possible leakage
+bioavailability_ma,roc-auc,MiniMol,0.942,Unresolved metric or version difference. The comparison uses the score displayed on 2 July 2026.,possible leakage
+herg,roc-auc,MapLight+GNN,0.88,,
+cyp2d6_substrate_carbonmangels,pr-auc,ContextPred,0.736,,
+half_life_obach,spearman,CFA,0.576,,code unavailable
+cyp2c9_substrate_carbonmangels,pr-auc,MiniMol,0.474,,possible leakage
+cyp3a4_substrate_carbonmangels,roc-auc,CFA,0.667,,code unavailable
+caco2_wang,mae,CaliciBoost,0.256,,
+clearance_microsome_az,spearman,MapLight+GNN,0.63,,
+vdss_lombardo,spearman,MapLight+GNN,0.713,,
+clearance_hepatocyte_az,spearman,CFA,0.536,,code unavailable
+pgp_broccatelli,roc-auc,MapLight+GNN,0.938,,
+bbb_martins,roc-auc,MiniMol,0.924,,possible leakage
+ppbr_az,mae,Gradient Boost,7.44,,possible leakage
+lipophilicity_astrazeneca,mae,MiniMol,0.456,,possible leakage
+ames,roc-auc,ZairaChem,0.871,,
+ld50_zhu,mae,BaseBoosting,0.552,,
+solubility_aqsoldb,mae,MiniMol,0.741,,possible leakage
+cyp2c9_veith,pr-auc,MapLight+GNN,0.859,,
+cyp3a4_veith,pr-auc,MapLight+GNN,0.916,,
+cyp2d6_veith,pr-auc,MapLight+GNN,0.79,,

@@ -1,29 +1,5 @@
 #!/usr/bin/env python3
-"""Reproduce matched TDC linear readouts, paired bootstrap CIs, mixtures, and penalty selection.
-
-Manuscript coverage:
-    - Main Table 3 & Figure 2a,b: Matched squared-error lambda=3000 comparisons (Frozen GCN,
-      Feature-only, Equal averaging, Concat, Stacking IS, and GRiC) with 1,000-resample
-      canonical-molecule cluster bootstrap 95% CIs.
-    - Main Figure 3a,b & Supplementary Table S8: Leave-one-endpoint-out (LOEO) validation
-      selection, fixed-vs-selected penalty comparisons, dense [600, 10000] grid,
-      lambda = 1.24 * d_act, and closed-form fitting-set GCV / LOOCV selectors.
-    - Supplementary Table S3: Per-endpoint paired test intervals.
-    - Supplementary Table S7: Equal vs validation-weighted convex prediction mixtures.
-    - Supplementary Table S11: Multi-metric summary and 5-method official mean ranks.
-
-Subcommands:
-    fit-matched     Train (or load cached) 20-epoch GCNs and evaluate matched readouts.
-    summarize       Compute LOEO choices, validation regret, and paired bootstrap CIs.
-    mixtures        Evaluate equal (w=0.5) and validation-selected convex mixtures (Table S7).
-    dense-grid-gcv  Evaluate dense [600, 10000] penalty path and GCV / LOOCV (Figure 3b, Table S8).
-
-Example:
-    python scripts/reproduce_tab3_matched_and_penalties.py fit-matched --out results/matched
-    python scripts/reproduce_tab3_matched_and_penalties.py summarize --input results/matched
-    python scripts/reproduce_tab3_matched_and_penalties.py mixtures --cache-root results/matched
-    python scripts/reproduce_tab3_matched_and_penalties.py dense-grid-gcv --matched-dir results/matched
-"""
+"""Fit fixed and tuned readouts, bootstrap matched comparisons and evaluate penalty selection (Tables S3 and S37, Methods S2)."""
 
 from __future__ import annotations
 
@@ -478,7 +454,7 @@ def summarize_matched_outputs(
 
 
 def run_pure_is_mixtures(cache_root: Path, datasets: list[str], seeds: list[int], output_csv: Path) -> None:
-    """Evaluate pure in-sample GRiC against equal and validation-weighted mixtures (Table S7)."""
+    """Evaluate pure in-sample GRiC against equal and validation-weighted mixtures."""
     weights_grid = np.round(np.linspace(0.0, 1.0, 21), 2)
     rows: list[dict[str, object]] = []
     for ds in datasets:
@@ -559,7 +535,7 @@ def run_pure_is_mixtures(cache_root: Path, datasets: list[str], seeds: list[int]
 
 
 def run_dense_grid_and_gcv(matched_dir: Path, datasets: list[str], output_csv: Path) -> None:
-    """Evaluate dense [600, 10000] penalty path, 1.24*d_act, GCV, and LOOCV (Figure 3b, Table S8)."""
+    """Evaluate dense [600, 10000] penalty path, 1.24*d_act, GCV, and LOOCV."""
     rows: list[dict[str, object]] = []
     key = ["source", "source_row_id"]
     for ds in datasets:
@@ -658,13 +634,13 @@ def parse_args() -> argparse.Namespace:
     p_sum.add_argument("--seeds", default="1:6")
     p_sum.add_argument("--resamples", type=int, default=1000)
 
-    p_mix = sub.add_parser("mixtures", help="Evaluate convex mixtures vs in-sample GRiC (Table S7).")
+    p_mix = sub.add_parser("mixtures", help="Evaluate convex mixtures vs in-sample GRiC.")
     p_mix.add_argument("--cache-root", type=Path, default=RESULTS_ROOT / "matched")
     p_mix.add_argument("--datasets", default="all")
     p_mix.add_argument("--seeds", default="1:6")
     p_mix.add_argument("--out", type=Path, default=RESULTS_ROOT / "matched_summary" / "mixtures_is.csv")
 
-    p_gcv = sub.add_parser("dense-grid-gcv", help="Evaluate dense penalty path and GCV/LOOCV (Fig 3b, Table S8).")
+    p_gcv = sub.add_parser("dense-grid-gcv", help="Evaluate dense penalty path and GCV/LOOCV.")
     p_gcv.add_argument("--matched-dir", type=Path, default=RESULTS_ROOT / "matched")
     p_gcv.add_argument("--datasets", default="all")
     p_gcv.add_argument("--out", type=Path, default=RESULTS_ROOT / "matched_summary" / "dense_grid_gcv.csv")

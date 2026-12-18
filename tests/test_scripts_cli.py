@@ -14,16 +14,16 @@ SCRIPTS_DIR = REPO_ROOT / "scripts"
 PUBLIC_CLI_SCRIPTS: tuple[str, ...] = (
     "prepare_tdc_data.py",
     "train_gnn_cache.py",
-    "reproduce_tab2_primary_benchmark.py",
-    "reproduce_tab3_matched_and_penalties.py",
-    "reproduce_fig4_fig5_fwl_and_size.py",
-    "reproduce_tab4_direction_and_features.py",
-    "reproduce_fig6_tabS5_unseen_calibration.py",
-    "reproduce_tabS18_expansionrx.py",
-    "reproduce_tab6_backbones_and_fhgnn.py",
-    "reproduce_tab7_fig7_external_chemberta.py",
-    "reproduce_fig8_oof_ablation_and_solver.py",
-    "reproduce_fig9_fig10_boundaries_leaderboard.py",
+    "refit_benchmark.py",
+    "matched_controls.py",
+    "score_decomposition.py",
+    "targets_and_descriptors.py",
+    "reproduce_validation_selection.py",
+    "expansionrx.py",
+    "backbones.py",
+    "external_predictors.py",
+    "cross_fitting_and_solvers.py",
+    "target_scale_and_leaderboard.py",
     "reproduce_canonical_gcn.py",
     "reproduce_official_fusion_22.py",
     "reproduce_val_selection_exact50.py",
@@ -41,7 +41,7 @@ def test_scripts_directory_contains_only_clean_snake_case_files() -> None:
 
 def test_public_scripts_are_standalone_result_only() -> None:
     forbidden_tokens = (
-        "/data2/" + "choi0425",
+        "/data" + "2/",
         "writing_" + "progress/",
         "Revision" + "/",
         "matplot" + "lib",
@@ -59,7 +59,7 @@ def test_public_scripts_are_standalone_result_only() -> None:
             for token in forbidden_tokens:
                 if (
                     token == "Revision" + "/"
-                    and py_path.name == "reproduce_tabS18_expansionrx.py"
+                    and py_path.name == "expansionrx.py"
                     and allowed_expansionrx_manifest_key in line
                 ):
                     continue

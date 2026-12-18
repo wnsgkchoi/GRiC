@@ -1,26 +1,5 @@
 #!/usr/bin/env python3
-"""Reproduce locked-protocol OpenADMET-ExpansionRx temporal-split label-budget checks.
-
-Manuscript coverage:
-    - Supplementary Table S18: Locked-protocol temporal-split comparisons across nine
-      OpenADMET-ExpansionRx regression assays and two GNN backbones (GCN, D-MPNN; 5 seeds)
-      evaluating Joint [h; m] gamma=1 vs free gamma, the primary C=32 minus Full budget
-      interaction, score-only GRiC vs bare GNNs and Feature-only ridge, simultaneous wins
-      over both baselines, white-box Concat, and 3-fold CV-weighted averaging.
-
-Stages:
-    self-test  Verify ridge and free-slope algebra against scikit-learn references.
-    prepare    Fetch pinned ExpansionRx train and blinded test CSVs and write plan.json.
-    features   Compute 2,738-column five-family RDKit descriptors.
-    backbone   Train early-campaign GCN and D-MPNN checkpoints (70% base pool).
-    predict    Generate and record calibration predictions across C in {32, 128, full}.
-    score      Verify prediction_seal.json and write macro_effects.csv and table_s18_summary.csv
-               (supports both full fit workspaces and staged public replay bundles).
-
-Example:
-    python scripts/reproduce_tabS18_expansionrx.py self-test
-    python scripts/reproduce_tabS18_expansionrx.py score --output frozen-inputs/expansionrx
-"""
+"""Run the temporal adaptation experiments with GCN and D-MPNN on ExpansionRx (Table 6 and Table S19)."""
 
 from __future__ import annotations
 
@@ -219,7 +198,7 @@ def get_plan(out, check_code=True, check_earlier=True):
             "Revision/phase_1/anchor_label_budget_20261119/PROTOCOL.md": ROOT / "reproduce/engines/EXPANSIONRX_PROTOCOL.md",
         }
         for name, digest in plan["code"].items():
-            if name in ("scripts/Revision_expansionrx.py", "scripts/reproduce_tabS18_expansionrx.py"):
+            if name in ("scripts/Revision_expansionrx.py", "scripts/expansionrx.py"):
                 continue
             target = (ROOT / name) if (ROOT / name).exists() else legacy_map.get(name, ROOT / name)
             if sha(target) != digest:
@@ -672,8 +651,8 @@ def judge(macro):
             "free_recovers_80pct_of_gain": recover}
 
 
-def write_table_s18_summary(out, macro_df, scores_df, effects_df, coverage_df):
-    """Write the exact Table S18 summary rows from the scored ExpansionRx tables."""
+def write_table_s19_summary(out, macro_df, scores_df, effects_df, coverage_df):
+    """Write the exact Table S19 summary rows from the scored ExpansionRx tables."""
     elig = set(coverage_df[(coverage_df["subset"] == "primary") & (coverage_df["eligible_macro"])]["endpoint"])
     ex_sub = macro_df[(macro_df["subset"] == "primary") & (macro_df["architecture"] == "both")]
     piv = scores_df[(scores_df["subset"] == "primary") & (scores_df["endpoint"].isin(elig))].pivot_table(
@@ -741,7 +720,7 @@ def write_table_s18_summary(out, macro_df, scores_df, effects_df, coverage_df):
             **cell_map,
             "C_32_minus_Full": "",
         })
-    pd.DataFrame(rows).to_csv(out / "table_s18_summary.csv", index=False)
+    pd.DataFrame(rows).to_csv(out / "TableS19.csv", index=False)
 
 
 def score(out, plan):
@@ -759,7 +738,7 @@ def score(out, plan):
     if not np.array_equal(labels[IDENTITY[1]].to_numpy(), test[IDENTITY[1]].to_numpy()):
         raise ValueError("Official test labels and original blinded structures disagree")
     macro = summarize(out, plan, test, labels)
-    write_table_s18_summary(
+    write_table_s19_summary(
         out,
         macro,
         pd.read_csv(out / "scores.csv"),

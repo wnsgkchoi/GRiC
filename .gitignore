@@ -1,17 +1,17 @@
-# Public open-source release allowlist.
-# Manuscript drafts (writing_progress/, paper/), internal review workspaces (Revision/),
-# downloaded datasets (data/), caches (cache/), and generated outputs (results/) stay local
-# and are NEVER staged or committed.
+# Keep the working data, drafts, caches and generated files local.
 /*
 !/.gitignore
 !/LICENSE
 !/README.md
 !/environment.yml
 !/pyproject.toml
+!/check_results.py
 !/src/
 !/tests/
 !/scripts/
 !/reproduce/
+!/figures/
+!/results/
 
 # Public library packages: `gric` (primary public API) and `recap` (core engine / v1.0 compat).
 /src/*
@@ -28,45 +28,108 @@
 !/src/recap/experiments/primary.py
 !/src/recap/experiments/trainval.py
 !/src/recap/experiments/cotrain.py
-!/src/recap/experiments/mechanism.py
-!/src/recap/experiments/robustness.py
 !/src/recap/experiments/valtuned.py
 
 # Unit and CLI integration tests.
 /tests/*
 !/tests/*.py
 
-# Paper-aligned experiment reproduction scripts (numerical results only).
+# Study scripts.
 /scripts/*
 !/scripts/README.md
 !/scripts/_experiment_shards.py
 !/scripts/_external_datasets.py
+!/scripts/backbones.py
+!/scripts/cross_fitting_and_solvers.py
+!/scripts/expansionrx.py
+!/scripts/external_predictors.py
+!/scripts/matched_controls.py
 !/scripts/prepare_tdc_data.py
-!/scripts/train_gnn_cache.py
-!/scripts/reproduce_tab2_primary_benchmark.py
-!/scripts/reproduce_tab3_matched_and_penalties.py
-!/scripts/reproduce_fig4_fig5_fwl_and_size.py
-!/scripts/reproduce_tab4_direction_and_features.py
-!/scripts/reproduce_fig6_tabS5_unseen_calibration.py
-!/scripts/reproduce_tabS18_expansionrx.py
-!/scripts/reproduce_tab6_backbones_and_fhgnn.py
-!/scripts/reproduce_tab7_fig7_external_chemberta.py
-!/scripts/reproduce_fig8_oof_ablation_and_solver.py
-!/scripts/reproduce_fig9_fig10_boundaries_leaderboard.py
+!/scripts/refit_benchmark.py
 !/scripts/reproduce_canonical_gcn.py
+!/scripts/reproduce_is_ablations_and_hpo.py
 !/scripts/reproduce_official_fusion_22.py
 !/scripts/reproduce_val_selection_exact50.py
-!/scripts/reproduce_is_ablations_and_hpo.py
+!/scripts/reproduce_validation_selection.py
+!/scripts/score_decomposition.py
+!/scripts/target_scale_and_leaderboard.py
+!/scripts/targets_and_descriptors.py
+!/scripts/train_gnn_cache.py
 
-# Self-contained CPU scoring replay runner and SHA-256-sealed scoring modules.
+# Scoring and replay.
 /reproduce/*
 !/reproduce/README.md
+!/reproduce/criteria.py
+!/reproduce/replay.py
 !/reproduce/requirements.txt
-!/reproduce/*.py
+!/reproduce/run.py
 !/reproduce/engines/
 /reproduce/engines/*
-!/reproduce/engines/*.py
 !/reproduce/engines/EXPANSIONRX_PROTOCOL.md
+!/reproduce/engines/e1_reporting.py
+!/reproduce/engines/expansionrx_run.py
+!/reproduce/engines/expansionrx_score.py
+!/reproduce/engines/grover_reporting.py
+!/reproduce/engines/run_uncertainty.py
+
+# Figure scripts and the published numerical inputs.
+/figures/*
+!/figures/fig_style.py
+!/figures/figure[1-6].py
+!/figures/data/
+/figures/data/*
+!/figures/data/dili.csv
+!/figures/data/draws_vs_shared.csv
+!/figures/data/expansionrx.csv
+!/figures/data/grover_cost.csv
+!/figures/data/paired_mse.csv
+!/figures/data/split_alignment.csv
+!/figures/data/tdc_size.csv
+
+# Only the result files distributed with this release.
+/results/*
+!/results/leaderboard_2026-07-02.csv
+!/results/chemberta/
+/results/chemberta/*
+!/results/chemberta/TableS17.csv
+!/results/chemberta/TableS18.csv
+!/results/chemberta/biogen_published_chemberta_summary.csv
+!/results/chemberta/tdc_chemberta_logit_intervals.csv
+!/results/chemberta/temporal_chemberta_assays.csv
+!/results/chemberta/temporal_chemberta_macro.csv
+!/results/expansionrx/
+/results/expansionrx/*
+!/results/expansionrx/TableS19.csv
+!/results/external/
+/results/external/*
+!/results/external/TableS16.csv
+!/results/grover/
+/results/grover/*
+!/results/grover/TableS25.csv
+!/results/grover/recorded_training_times.csv
+!/results/grover/weighted_average_paired_mae.csv
+!/results/tdc/
+/results/tdc/*
+!/results/tdc/TableS3.csv
+!/results/tdc/endpoint_summary.csv
+!/results/tdc/gcn_paired_intervals.csv
+!/results/validation/
+/results/validation/*
+!/results/validation/all_scores.csv
+!/results/validation/assays.csv
+!/results/validation/audit_split.csv
+!/results/validation/criterion_scores.csv
+!/results/validation/figure3_assays.csv
+!/results/validation/figure3_dili.csv
+!/results/validation/initial_means.csv
+!/results/validation/initial_validation.csv
+!/results/validation/lodo.csv
+!/results/validation/pk_scores.csv
+!/results/validation/s4_draws.csv.gz
+!/results/validation/s4_summary.csv
+!/results/validation/scores.csv
+!/results/validation/terms.csv
+!/results/validation/wins.csv
 
 __pycache__/
 *.py[cod]

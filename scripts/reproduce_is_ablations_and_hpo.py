@@ -1,33 +1,5 @@
 #!/usr/bin/env python3
-"""Reproduce Dual-GCN IS ablations, multi-regime HPO benchmarks, CatBoost audit, and Proposition 1-2 verification.
-
-Manuscript coverage:
-    - Main Table 2 & Figure 3d & Supplementary Table S27: Multi-cohort linear, KRR,
-      and LightGBM fixed-vs-tuned validation-selection benchmark (n_val in {16..full})
-      and four-term regret decomposition on 20-epoch GCN, D-MPNN-50, and optional
-      Biogen ChemBERTa-77M.
-    - Main Table 6, Figure 5a-c & Supplementary Tables S4, S7-S12: Dual-GCN 7-axis
-      100% in-sample design-choice ablations across 22 TDC endpoints x 5 seeds,
-      symmetric leave-one-dataset-out (LODO) penalty selection, and Canonical GCN
-      nonlinear validation-regime audits.
-    - Supplementary Table S15: CatBoost Default vs MapLight preset vs 18-config HPO
-      under full validation and n_val=16 sub-draws.
-    - Main Figure 4b & Supplementary Table S5: Float64 Proposition 1-2 algebraic
-      identity verification across up to 360 splits (maximum identity error <= 1e-10)
-      and 5,000-resample endpoint bootstrap 95% CIs for alpha*.
-
-Subcommands:
-    is-ablations       Run Dual-GCN 7-axis 100% IS ablations across TDC endpoints.
-    val-regimes        Run multi-regime linear/KRR/LightGBM fixed-vs-tuned benchmark.
-    catboost-hpo       Run CatBoost Default vs MapLight vs 18-config HPO audit.
-    expost-identities  Verify Proposition 1-2 FWL identities and endpoint alpha* CIs.
-
-Example:
-    python scripts/reproduce_is_ablations_and_hpo.py is-ablations --datasets all --device cuda:0
-    python scripts/reproduce_is_ablations_and_hpo.py val-regimes --datasets all --gpus 0
-    python scripts/reproduce_is_ablations_and_hpo.py catboost-hpo
-    python scripts/reproduce_is_ablations_and_hpo.py expost-identities
-"""
+"""Compute ablations, tuning controls and ridge identities (Table 7 and Tables S4–S5, S15, S27 and S33–S34)."""
 
 from __future__ import annotations
 
@@ -63,7 +35,7 @@ from recap.eval.calibration import brier_score, ece, nll
 from recap.eval.metrics import aligned, score_metric
 from recap.paths import CACHE_ROOT, RESULTS_ROOT
 from recap.preprocess.manual import preprocess_encoder
-from reproduce_tab3_matched_and_penalties import load_aligned_gcn_cache, resolve_cache_path
+from matched_controls import load_aligned_gcn_cache, resolve_cache_path
 
 if TYPE_CHECKING:
     import torch
@@ -2647,7 +2619,7 @@ def parse_args() -> argparse.Namespace:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_ab = sub.add_parser("is-ablations", help="Run Dual-GCN 7-axis 100%% IS ablations (Table 6, Tables S4, S7-S12).")
+    p_ab = sub.add_parser("is-ablations", help="Run Dual-GCN 7-axis 100%% IS ablations.")
     p_ab.add_argument("--datasets", default="all")
     p_ab.add_argument("--matched-dir", type=Path, default=RESULTS_ROOT / "matched")
     p_ab.add_argument("--canonical-cache-dir", type=Path, default=CACHE_ROOT / "canonical_gcn")
@@ -2655,7 +2627,7 @@ def parse_args() -> argparse.Namespace:
     p_ab.add_argument("--device", default="cuda:0")
     p_ab.add_argument("--no-cache", action="store_true")
 
-    p_vr = sub.add_parser("val-regimes", help="Run multi-regime linear/KRR/LightGBM benchmark (Table 2, Fig 3d, Table S27).")
+    p_vr = sub.add_parser("val-regimes", help="Run multi-regime linear/KRR/LightGBM benchmark.")
     p_vr.add_argument("--datasets", default="all")
     p_vr.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2, 3, 4])
     p_vr.add_argument("--gpus", type=int, nargs="+", default=[0])
@@ -2664,13 +2636,13 @@ def parse_args() -> argparse.Namespace:
     p_vr.add_argument("--biogen-chemberta-dir", type=Path, default=None, help="Optional Biogen ChemBERTa prediction cache dir.")
     p_vr.add_argument("--output-dir", type=Path, default=RESULTS_ROOT / "val_regimes")
 
-    p_cb = sub.add_parser("catboost-hpo", help="Run CatBoost Default vs MapLight vs 18-config HPO audit (Table S15).")
+    p_cb = sub.add_parser("catboost-hpo", help="Run CatBoost Default vs MapLight vs 18-config HPO audit.")
     p_cb.add_argument("--datasets", default="dili,hia_hou,herg,caco2_wang,vdss_lombardo,lipophilicity_astrazeneca")
     p_cb.add_argument("--t1-endpoint-csv", type=Path, default=RESULTS_ROOT / "val_regimes" / "t1_endpoint_means.csv")
     p_cb.add_argument("--output-dir", type=Path, default=RESULTS_ROOT / "catboost_hpo")
     p_cb.add_argument("--workers", type=int, default=6)
 
-    p_ex = sub.add_parser("expost-identities", help="Verify Proposition 1-2 FWL identities & endpoint alpha* CIs (Table S5, Fig 4b).")
+    p_ex = sub.add_parser("expost-identities", help="Verify Proposition 1-2 FWL identities & endpoint alpha* CIs.")
     p_ex.add_argument("--datasets", default="all")
     p_ex.add_argument("--canonical-cache-dir", type=Path, default=CACHE_ROOT / "canonical_gcn")
     p_ex.add_argument("--grover-cells", type=Path, default=None, help="Optional GROVER CELLS.json for Biogen_GROVER cohort.")

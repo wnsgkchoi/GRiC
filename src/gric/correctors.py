@@ -1,9 +1,9 @@
 """Post-hoc linear residual correctors for frozen scalar molecular predictors.
 
 Implements the primary unit-weight in-sample ridge corrector (:class:`GRiC`,
-Methods Section 2.2), the semi-penalized free-slope ridge readout
-(:class:`FreeSlopeGRiC`, Methods Section 2.4), and the ``L2``-penalized binary
-cross-entropy logit-offset model (:class:`LogitOffsetGRiC`, Results Section 3.6).
+Methods Section 2.1), the semi-penalized free-slope ridge readout
+(:class:`FreeSlopeGRiC`, Methods Section 2.2), and the ``L2``-penalized binary
+cross-entropy logit-offset model (:class:`LogitOffsetGRiC`, Results Section 3.4).
 """
 
 from __future__ import annotations
@@ -150,6 +150,10 @@ class GRiC(BaseEstimator):
 
 class FreeSlopeGRiC(BaseEstimator):
     """Joint score-and-descriptor ridge readout with optional shrinkage toward ``gamma = 1``.
+
+    Note:
+        The Python parameter ``gamma`` corresponds to the scalar upstream
+        weight ``alpha`` in the manuscript (Eq. 7).
 
     Minimizes ``sum_i (y_i - b - gamma * p_i - w^T m_i)^2 + slope_penalty * sigma_p^2 * (gamma - 1)^2 + alpha * ||w||_2^2``
     where ``slope_penalty = 0`` gives unconstrained ``Free-gamma``, ``slope_penalty > 0``

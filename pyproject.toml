@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "gric"
 version = "1.2.0"
-description = "GRiC: graph neural network residual correction with molecular features for ADMET prediction without per-endpoint validation tuning"
+description = "GRiC: graph neural network residual correction with molecular features for ADMET prediction without per-endpoint tuning"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.11"

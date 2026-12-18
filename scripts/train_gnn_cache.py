@@ -1,14 +1,5 @@
 #!/usr/bin/env python3
-"""Train Stage-1 GNN backbones once per split and cache frozen scores and embeddings.
-
-Manuscript coverage:
-    - Primary 20-epoch train+validation GCN cache (``--fit-on trainval``; Tables 2-4).
-    - Nine train-only GNN architectures (``--fit-on train --backbone <name>``; Table 6).
-    - Optional three-fold out-of-fold predictions (``--with-oof``; Section 3.5, Tables S22-S27).
-
-Example:
-    python scripts/train_gnn_cache.py --datasets all --seeds 1:6 --device cuda:0
-"""
+"""Train GNNs and store predictions for the training and refitting protocols in Methods S2."""
 
 from __future__ import annotations
 
@@ -48,7 +39,7 @@ def parse_args() -> argparse.Namespace:
         "--backbone",
         choices=tuple(BACKBONES),
         default=None,
-        help="Named 9-backbone preset from Table 6.",
+        help="Named 9-backbone preset from Table 5.",
     )
     parser.add_argument(
         "--fit-on",
